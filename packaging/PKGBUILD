@@ -1,0 +1,31 @@
+# Maintainer: qira-dev <https://github.com/qira-dev/assay>
+pkgname=assay
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Deterministic spec, code, runtime, and artifact verification engine written in pure Rust"
+arch=('x86_64' 'aarch64')
+url="https://github.com/qira-dev/assay"
+license=('MIT' 'Apache-2.0')
+depends=('glibc' 'git')
+makedepends=('cargo')
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/qira-dev/assay/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  export CARGO_TARGET_DIR=target
+  cargo build --release --locked -p assay-cli
+}
+
+check() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  cargo test --workspace --locked
+}
+
+package() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  install -Dm755 "target/release/assay" "${pkgdir}/usr/bin/assay"
+  install -Dm644 "LICENSE-MIT" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-MIT"
+  install -Dm644 "LICENSE-APACHE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-APACHE"
+  install -Dm644 "README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+}

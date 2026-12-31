@@ -2,11 +2,18 @@
 
 All notable changes to `assay` are documented in this file.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-31
 
 ### Added
-- Initial `M0` 9-crate Rust workspace skeleton (`assay-core`, `assay-spec`, `assay-lock`, `assay-trace`, `assay-evidence`, `assay-gate`, `assay-report`, `assay-mcp`, `assay-cli`).
-- Workspace-wide safety lints (`forbid(unsafe_code)`, `deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)`).
-- Dual `MIT OR Apache-2.0` licensing, `deny.toml` supply-chain policy, and `docs/error-codes.md` (`AS-E001`–`AS-E044`).
-- Cross-platform GitHub Actions CI matrix (`Format`, `Linux x86_64`, `Windows x86_64`, `macOS arm64`, `macOS x86_64`).
-- Repository hygiene files (`README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `.github/dependabot.yml`, issue templates).
+- **9-crate pure-Rust workspace (`forbid(unsafe_code)`, zero outbound network crates):**
+  - `assay-core`: strict ASCII requirement IDs, NFC/LF normalization, canonical JCS JSON & SHA-256, secret redaction, `RepoPathGuard` (`.env` never read), `assay.toml` discovery, `AS-E001`–`AS-E044` error registry, three-valued verdict engine (`PASS`/`FAIL`/`INCONCLUSIVE`).
+  - `assay-spec`: hybrid Markdown/TOML/YAML parser (YAML bomb/depth/alias/custom-tag hardening), tiered EARS/INCOSE linter, unit parity, glossary drift, boundary hints, and importers (`strictdoc`, `openspec`, `markdown-checklist`, `tracey`).
+  - `assay-lock`: canonical LF `spec.lock.json`, domain-separated Merkle tree (odd-leaf promotion), atomic same-dir writes + advisory lock, schema migration, append-only tombstones, expiring UTC waivers, semantic diff & anti-relaxation tamper checks.
+  - `assay-trace`: `tree-sitter` AST tracer (Rust, Python, TypeScript/TSX, JavaScript, Go, C) ignoring string literals, content-addressed cache with read-only mount fallback, `STALE`/`STALE_TOMBSTONE`, architecture layer rules, untagged public surface, and doc link checks.
+  - `assay-evidence`: streaming `evidence.jsonl`, JUnit XML (XXE/DTD blocked), pytest JSON, `go test -json`, anti-gaming (skipped/zero-assert/flaky/vanished), holdout hash/retry/canary protection, verifier independence, statistical budgets, multi-OS merge, and claim parity.
+  - `assay-gate`: sole subprocess-capable crate with hardened argv-only `git diff`, shell-wrapper rejection (`AS-E042`), `env_clear()` + minimal allowlist, 2-thread `4 MiB` drain, `assay-plugin/v1`, golden snapshots, artifact audit, and deterministic `.tar.gz` offline bundles.
+  - `assay-report`: canonical JSON, SARIF 2.1.0 (1-based UTF-16 code-unit columns), Markdown PR summary (separate visible/holdout proof), and zero-JS WCAG AA static HTML5 (`500`/group cap, strict CSP, XSS escape, CSV formula neutralization).
+  - `assay-mcp`: read-only stdio JSON-RPC 2.0 MCP server (`FORBID`/`WONT_HAVE` first, token-budget pagination, zero holdout visibility).
+  - `assay-cli`: all 15 subcommands, `clap` exit-code `4` override, silent `BrokenPipe`, `NO_COLOR` > `CLICOLOR_FORCE`, `SIGINT` teardown, `init`, `watch`, and templates.
+- **`DO-330` self-qualification & empirical benchmarks:** seeded defects (`0` false greens), adversarial fixtures, cross-OS determinism tests, fat-LTO stripped release binary (`8.70 MiB <= 15 MiB`, `5.45 MiB` peak RSS).
+- **Release packaging:** 5-target `.tar.gz`/`.zip` archives, `.deb`, `.rpm`, `PKGBUILD`, POSIX `install.sh` with `SHA256SUMS` verification, CycloneDX SBOM, and multi-arch `ghcr.io/qira-dev/assay` OCI image (`debian:bookworm-slim` + `git` + non-root).

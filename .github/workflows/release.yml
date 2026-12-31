@@ -1,0 +1,240 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive_ext: tar.gz
+            bin_name: assay
+            pkg_linux: true
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            archive_ext: tar.gz
+            bin_name: assay
+            cross_arm64: true
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            archive_ext: tar.gz
+            bin_name: assay
+          - os: macos-15-intel
+            target: aarch64-apple-darwin
+            archive_ext: tar.gz
+            bin_name: assay
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive_ext: zip
+            bin_name: assay.exe
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross-compiler for Linux arm64
+        if: matrix.cross_arm64 == true
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build release binary
+        env:
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: cargo build --release --locked --target ${{ matrix.target }} -p assay-cli
+      - name: Audit x86_64 Linux binary <= 15 MiB
+        if: matrix.pkg_linux == true
+        run: |
+          ./target/${{ matrix.target }}/release/assay --version
+          ./target/${{ matrix.target }}/release/assay self-test
+          ./target/${{ matrix.target }}/release/assay audit-artifact target/${{ matrix.target }}/release/assay --max-bytes 15728640 --forbid-bytes reqwest --forbid-bytes hyper
+      - name: Package tar.gz (Unix)
+        if: matrix.archive_ext == 'tar.gz'
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME:-v1.0.0}"
+          mkdir -p dist_stage release_assets
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" dist_stage/
+          cp LICENSE-MIT LICENSE-APACHE README.md CHANGELOG.md dist_stage/
+          tar -czf "release_assets/assay-${TAG}-${{ matrix.target }}.tar.gz" -C dist_stage .
+          if [ "${{ matrix.target }}" = "x86_64-unknown-linux-gnu" ]; then
+            mkdir -p release_assets/oci_amd64
+            cp "target/${{ matrix.target }}/release/assay" release_assets/oci_amd64/assay
+          fi
+          if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
+            mkdir -p release_assets/oci_arm64
+            cp "target/${{ matrix.target }}/release/assay" release_assets/oci_arm64/assay
+          fi
+      - name: Package zip (Windows)
+        if: matrix.archive_ext == 'zip'
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "v1.0.0" }
+          New-Item -ItemType Directory -Force -Path dist_stage, release_assets | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" dist_stage/
+          Copy-Item LICENSE-MIT, LICENSE-APACHE, README.md, CHANGELOG.md dist_stage/
+          Compress-Archive -Path dist_stage/* -DestinationPath "release_assets/assay-$tag-${{ matrix.target }}.zip"
+      - name: Build .deb and .rpm packages (Linux x86_64)
+        if: matrix.pkg_linux == true
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME:-v1.0.0}"
+          VER="${TAG#v}"
+          # Build .deb
+          mkdir -p deb_pkg/DEBIAN deb_pkg/usr/bin deb_pkg/usr/share/doc/assay
+          cp "target/${{ matrix.target }}/release/assay" deb_pkg/usr/bin/assay
+          chmod 0755 deb_pkg/usr/bin/assay
+          cp LICENSE-MIT LICENSE-APACHE README.md deb_pkg/usr/share/doc/assay/
+          cat > deb_pkg/DEBIAN/control <<EOF
+          Package: assay
+          Version: ${VER}
+          Section: devel
+          Priority: optional
+          Architecture: amd64
+          Maintainer: qira-dev <https://github.com/qira-dev/assay>
+          Description: Deterministic spec, code, runtime, and artifact verification engine written in pure Rust.
+          EOF
+          dpkg-deb --build deb_pkg "release_assets/assay_${VER}_amd64.deb"
+
+          # Build .rpm
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          mkdir -p rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cp "target/${{ matrix.target }}/release/assay" rpmbuild/SOURCES/assay
+          cat > rpmbuild/SPECS/assay.spec <<EOF
+          Name: assay
+          Version: ${VER}
+          Release: 1
+          Summary: Deterministic spec, code, runtime, and artifact verification engine
+          License: MIT OR Apache-2.0
+          URL: https://github.com/qira-dev/assay
+          %define _build_id_links none
+          %description
+          Deterministic specification, code, runtime, and artifact verification engine written in pure Rust.
+          %install
+          mkdir -p %{buildroot}/usr/bin
+          install -m 0755 %{_sourcedir}/assay %{buildroot}/usr/bin/assay
+          %files
+          /usr/bin/assay
+          EOF
+          rpmbuild --define "_topdir $PWD/rpmbuild" -bb rpmbuild/SPECS/assay.spec
+          cp rpmbuild/RPMS/x86_64/assay-*.rpm "release_assets/assay-${VER}-1.x86_64.rpm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-${{ matrix.target }}
+          path: release_assets
+
+  publish:
+    name: Publish Release & SBOM
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloaded_assets
+          merge-multiple: true
+      - name: Assemble assets, SBOM, install.sh, PKGBUILD, and SHA256SUMS
+        run: |
+          mkdir -p final_release
+          find downloaded_assets -maxdepth 1 -type f -exec cp {} final_release/ \;
+          cp packaging/install.sh final_release/install.sh
+          cp packaging/PKGBUILD final_release/PKGBUILD
+          # Generate deterministic CycloneDX 1.5 JSON SBOM from Cargo.lock via cargo metadata
+          python3 - << 'EOF'
+          import json, subprocess, os
+          meta = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"], text=True))
+          components = []
+          for pkg in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
+              components.append({
+                  "type": "library",
+                  "name": pkg["name"],
+                  "version": pkg["version"],
+                  "licenses": [{"license": {"id": pkg.get("license") or "UNKNOWN"}}],
+              })
+          sbom = {
+              "bomFormat": "CycloneDX",
+              "specVersion": "1.5",
+              "version": 1,
+              "metadata": {
+                  "component": {
+                      "type": "application",
+                      "name": "assay",
+                      "version": os.environ.get("GITHUB_REF_NAME", "v1.0.0").lstrip("v"),
+                  }
+              },
+              "components": components,
+          }
+          with open("final_release/sbom.cdx.json", "w", encoding="utf-8") as f:
+              json.dump(sbom, f, indent=2, sort_keys=True)
+              f.write("\n")
+          EOF
+          (cd final_release && sha256sum * > SHA256SUMS)
+          ls -lh final_release
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: final_release/*
+
+  oci:
+    name: Multi-Arch OCI Image (ghcr.io)
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloaded_assets
+          merge-multiple: true
+      - name: Prepare multi-arch binary layout
+        run: |
+          mkdir -p dist/amd64 dist/arm64
+          cp downloaded_assets/oci_amd64/assay dist/amd64/assay
+          cp downloaded_assets/oci_arm64/assay dist/arm64/assay
+          chmod +x dist/amd64/assay dist/arm64/assay
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build & push multi-arch OCI image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packaging/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          tags: |
+            ghcr.io/qira-dev/assay:${{ github.ref_name }}
+            ghcr.io/qira-dev/assay:latest
+      - name: Smoke-test read-only container mount (amd64)
+        run: |
+          docker buildx build --load --platform linux/amd64 -f packaging/Dockerfile -t assay-smoke:local .
+          docker run --rm --read-only -v "$PWD:/workspace:ro" assay-smoke:local --version
+          docker run --rm --read-only -v "$PWD:/workspace:ro" assay-smoke:local self-test

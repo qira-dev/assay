@@ -13,14 +13,14 @@ name = "assay"
 path = "src/main.rs"
 
 [dependencies]
-assay-core = { version = "0.1.0", path = "../assay-core" }
-assay-evidence = { version = "0.1.0", path = "../assay-evidence" }
-assay-gate = { version = "0.1.0", path = "../assay-gate" }
-assay-lock = { version = "0.1.0", path = "../assay-lock" }
-assay-mcp = { version = "0.1.0", path = "../assay-mcp" }
-assay-report = { version = "0.1.0", path = "../assay-report" }
-assay-spec = { version = "0.1.0", path = "../assay-spec" }
-assay-trace = { version = "0.1.0", path = "../assay-trace" }
+assay-core = { version = "1.0.0", path = "../assay-core" }
+assay-evidence = { version = "1.0.0", path = "../assay-evidence" }
+assay-gate = { version = "1.0.0", path = "../assay-gate" }
+assay-lock = { version = "1.0.0", path = "../assay-lock" }
+assay-mcp = { version = "1.0.0", path = "../assay-mcp" }
+assay-report = { version = "1.0.0", path = "../assay-report" }
+assay-spec = { version = "1.0.0", path = "../assay-spec" }
+assay-trace = { version = "1.0.0", path = "../assay-trace" }
 clap = { version = "4", features = ["derive"] }
 ctrlc = "3"
 serde = { version = "1", features = ["derive"] }

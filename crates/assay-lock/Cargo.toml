@@ -9,7 +9,7 @@ repository.workspace = true
 description = "Tamper-evident spec.lock.json compiler, domain-separated Merkle tree, atomic writes, tombstones, waivers, and diff/anti-tamper engine for assay."
 
 [dependencies]
-assay-core = { path = "../assay-core", version = "0.1.0" }
+assay-core = { path = "../assay-core", version = "1.0.0" }
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
