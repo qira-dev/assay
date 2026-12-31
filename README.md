@@ -18,7 +18,7 @@
 [![MCP Server](https://img.shields.io/badge/MCP-6_Read--Only_Tools-10B981.svg)](#model-context-protocol-6-read-only-tools--bounded-token-budget)
 [![Error Codes](https://img.shields.io/badge/Registry-33_Stable_Error_Codes-6366F1.svg)](docs/error-codes.md)
 
-[**Architecture**](#system-architecture) · [**Math Foundations**](#mathematical-formulations) · [**Parity Matrix**](#language--format-parity-matrix) · [**MCP Server**](#model-context-protocol-6-read-only-tools--bounded-token-budget) · [**Benchmarks**](#verified-performance-benchmarks--footprint-slos) · [**Install**](#quickstart--installation) · [**CLI Reference**](#cli-command-reference) · [**Security**](#security--zero-network-model)
+[**Architecture**](#system-architecture) · [**Math Foundations**](#mathematical-formulations) · [**Parity Matrix**](#language--format-parity-matrix) · [**MCP Server**](#model-context-protocol-6-read-only-tools--bounded-token-budget) · [**Scoreboard**](BENCHMARKS.md) · [**Install**](INSTALL.md) · [**CLI Reference**](#cli-command-reference) · [**Security**](#security--zero-network-model)
 
 </div>
 
@@ -216,21 +216,22 @@ Full 33-code catalog (`AS-E001`–`AS-E044`): **[docs/error-codes.md](docs/error
 
 ---
 
-## Verified Performance Benchmarks & Footprint SLOs
+## Verified Scoreboard & Reproducible Benchmarks
 
-Empirically measured on Linux `x86_64` against the installed release binary (`v1.4.0`, `8.70 MiB` static binary, `ldd` linked only to `libc`/`libgcc_s`):
+All claims below are verified by our zero-dependency reproducible harness (**[`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py)**) against the installed `v1.4.0` binary on Linux `x86_64` (Intel Core i5-6500, 4 cores, 15 GiB RAM). Full methodology, hardware provenance, and raw JSON output live in **[`BENCHMARKS.md`](BENCHMARKS.md)** and **[`benchmarks/results-v1.4.0.json`](benchmarks/results-v1.4.0.json)** — re-run locally in ~7.5 seconds with `python3 benchmarks/run_benchmarks.py`.
 
-| Workload / Benchmark | Scale | Cold / Uncached | Warm Cached | Peak RSS | Verified Guarantee |
-| :--- | :--- | :---: | :---: | :---: | :--- |
-| **Release Binary Footprint** | Linux `x86_64` | **`8.70 MiB`** (`9,125 KB`) | — | — | `<= 15 MiB` SLO · `0` HTTP/TLS bytes |
-| **Mega-Scale `assay lock`** | 2,000 reqs (TOML + MD বাংলা + YAML) | **`0.11 s`** | — | **`14.55 MiB`** | Byte-identical RFC-8785 Merkle lock |
-| **Mega-Scale `assay check --strict`** | 1,001 files · **197,653 LOC** · 524 KB min.js | **`4.10 s`** | **`0.33 s`** (`12.4×`) | **`17.60 MiB`** | `0` false positives across 40,000+ decoys |
-| **Mega-Scale `assay trace`** | 1,001 files · **197,653 LOC** (6 langs) | — | **`0.24 s`** | **`13.51 MiB`** | `4,000` real markers · `0` string-literal hits |
-| **Mega-Scale MCP `assay_trace`** | 2,000 reqs · 4,000 markers (`budget=500`) | — | **`244–295 ms`** (`14.5×`) | — | `est_tokens = 490 <= 500` · `2,532 B`/page |
-| **Mega-Scale MCP `assay_check`** | 2,000 reqs · **197,653 LOC** | — | **`370.8 ms`** | — | Read-only · `verdict = PASS` |
-| **Polyglot Medium `assay check`** | 600 reqs · 301 files · **61,501 LOC** | **`1.35 s`** | **`0.19 s`** (`7.1×`) | **`13.00 MiB`** | Read-only cache mount (`a-w`) passes `exit 0` |
-| **Hostile Renderer Stress** | **912 findings** (XSS + pipes + emojis + secrets) | **`exit 1`** | — | — | `stderr = 0 B` · `0` raw `<script>` / secrets |
-| **8× Concurrent `assay lock`** | 8 simultaneous writers on 2,000 reqs | — | — | — | `0` lock corruption · advisory lock safe |
+| Suite / Verification Gate | Scale / Workload | Measured Result (`v1.4.0`) | Peak RSS | Verdict |
+| :--- | :--- | :--- | :---: | :---: |
+| **1. Binary & Zero-Network** | Linux `x86_64` · `audit-artifact` + DO-330 `self-test` | **`8.71 MiB`** (`0` HTTP/TLS libs) · `self-test` **`0.0051 s`** (`4/4`) | — | **PASS** |
+| **2. Mega-Scale `assay lock`** | 2,000 reqs (TOML + বাংলা MD + YAML) | **`0.0814 s`** · byte-identical RFC-8785 Merkle lock | **`14.57 MiB`** | **PASS** |
+| **3. Mega-Scale `assay check --strict`** | 1,001 files · **194,167 LOC** · 524 KB min.js | Cold **`3.7001 s`** · Warm **`0.3688 s`** (**`10.03×`**) · RO cache `exit 0` | **`16.66 MiB`** | **PASS** |
+| **4. Mega-Scale AST `assay trace`** | 6 langs · 4,000 markers · **40,000 decoys** | **`0.3173 s`** · `4,000` real · **`0`** string-literal hits | **`18.14 MiB`** | **PASS** |
+| **5. 8× Concurrent `assay lock`** | 8 simultaneous writers on 2,000 reqs | 7× `exit 0`, 1× `exit 5` contention · **`0`** corruption | — | **PASS** |
+| **6. Security & Tamper Guards** | Symlink escape · Dup ID · Shell gate · 1B bundle tamper | `AS-E040` `exit 1` (sibling traced) · `AS-E002` `exit 3` · `AS-E042` `exit 4` · Tamper `exit 1` | — | **PASS** |
+| **7. Hostile Renderers (4 Formats)** | 300+ XSS/pipe/emoji/secret findings | JSON, SARIF 2.1.0, CSP HTML, Markdown · `stderr = 0 B` · **`0` leaks** | — | **PASS** |
+| **8. Live Read-Only MCP (`stdio`)** | 194,167 LOC · `token_budget = 500` | `trace` **`284–288 ms/page`** (`490` tok) · `check` **`357.8 ms`** (`PASS`) | — | **PASS** |
+
+**Reproducible Harness Score:** **`6/6` Suites Passed** (`7.46 s` total) · **`75/75`** workspace tests · **`5/5`** CI · **`7/7`** Release green. See **[`BENCHMARKS.md`](BENCHMARKS.md)** for full details.
 
 ---
 
@@ -318,6 +319,10 @@ assay/
 ├── Cargo.lock                         # Locked dependency graph verified across 3-OS CI & Release
 ├── deny.toml                          # cargo-deny supply-chain license & crates.io policy
 ├── INSTALL.md                         # Full multi-platform installation, Docker & MCP host setup
+├── BENCHMARKS.md                      # Reproducible 6-suite verification scoreboard & SLO evidence
+├── benchmarks/
+│   ├── run_benchmarks.py              # Zero-dependency reproducible verification & benchmark harness
+│   └── results-v1.4.0.json            # Raw machine-readable benchmark output (v1.4.0)
 ├── CHANGELOG.md                       # Release history (v1.0.0 -> v1.2.0 -> v1.4.0)
 ├── CONTRIBUTING.md / SECURITY.md      # Contribution invariants & security disclosure policy
 ├── assets/                            # Adaptive dark/light SVG wordmarks

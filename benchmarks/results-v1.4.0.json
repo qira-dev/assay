@@ -1,0 +1,147 @@
+{
+  "schema_version": 1,
+  "generated_at_utc": "2026-12-31T21:31:35Z",
+  "system": {
+    "os": "Linux",
+    "release": "7.0.0-56-generic",
+    "arch": "x86_64",
+    "cpu_model": "Intel(R) Core(TM) i5-6500 CPU @ 3.20GHz",
+    "cpu_cores": 4,
+    "memory_gib": 15.03,
+    "python": "3.14.4"
+  },
+  "total_wall_sec": 7.46,
+  "score": "6/6",
+  "all_passed": true,
+  "suites": [
+    {
+      "name": "Binary Hygiene, Zero-Network & DO-330 Self-Test",
+      "passed": true,
+      "version": "assay 1.4.0",
+      "binary_bytes": 9131944,
+      "binary_mib": 8.71,
+      "sha256": "6316335a4effb906ccd7055ee293fae4539d95d6635f8438f82c6681170d6e7c",
+      "audit_artifact_exit": 0,
+      "ldd_libs": [
+        "linux-vdso.so.1",
+        "libgcc_s.so.1",
+        "libc.so.6",
+        "/lib64/ld-linux-x86-64.so.2"
+      ],
+      "network_libs_found": [],
+      "self_test_exit": 0,
+      "self_test_wall_sec": 0.0051,
+      "self_test_summary": "assay self-test: PASS (4/4 DO-330 checks, 0 false greens, 33 error codes)"
+    },
+    {
+      "name": "Mega-Scale Polyglot Spec, Lock, Check & AST Trace",
+      "passed": true,
+      "workload": {
+        "requirements": 2000,
+        "source_files": 1001,
+        "total_loc": 194167,
+        "decoy_string_literals": 40000,
+        "minified_js_bytes": 524320,
+        "languages": 6
+      },
+      "merkle_root": "a67f66026d832fbe9a555f3730219c1d973d92ddf62183fae0ad668e3a5dfc69",
+      "lock_wall_sec": 0.0814,
+      "lock_peak_rss_mib": 14.57,
+      "cold_check_wall_sec": 3.7001,
+      "cold_check_peak_rss_mib": 18.14,
+      "warm_check_median_sec": 0.3688,
+      "warm_check_peak_rss_mib": 16.66,
+      "cache_speedup_x": 10.03,
+      "trace_wall_sec": 0.3173,
+      "trace_peak_rss_mib": 18.14,
+      "markers_extracted": 4000,
+      "fake_decoy_hits": 0,
+      "minified_bundle_skipped": true,
+      "readonly_cache_exit": 0
+    },
+    {
+      "name": "8x Concurrent `assay lock` Crash-Safety",
+      "passed": true,
+      "writers": 8,
+      "exit_codes": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        5,
+        0
+      ],
+      "succeeded_count": 7,
+      "contention_exit5_count": 1,
+      "merkle_intact": true
+    },
+    {
+      "name": "Security Guards (AS-E040, AS-E002, AS-E042, Bundle Tamper)",
+      "passed": true,
+      "symlink_escape_exit": 1,
+      "symlink_escape_has_AS_E040": true,
+      "symlink_sibling_still_traced": true,
+      "duplicate_id_lock_exit": 3,
+      "gate_no_allow_exec_exit": 4,
+      "gate_shell_wrapper_exit": 4,
+      "bundle_verify_clean_exit": 0,
+      "bundle_verify_tampered_exit": 1
+    },
+    {
+      "name": "Hostile Renderer Stress (XSS, Pipes, Emojis & Secret Redaction)",
+      "passed": true,
+      "formats": {
+        "json": {
+          "passed": true,
+          "exit": 1,
+          "bytes": 138745,
+          "stderr_bytes": 0,
+          "output_flag_stdout_bytes": 0,
+          "secret_leaks": false
+        },
+        "sarif": {
+          "passed": true,
+          "exit": 1,
+          "bytes": 92554,
+          "stderr_bytes": 0,
+          "output_flag_stdout_bytes": 0,
+          "secret_leaks": false
+        },
+        "html": {
+          "passed": true,
+          "exit": 1,
+          "bytes": 76947,
+          "stderr_bytes": 0,
+          "output_flag_stdout_bytes": 0,
+          "secret_leaks": false
+        },
+        "markdown": {
+          "passed": true,
+          "exit": 1,
+          "bytes": 51415,
+          "stderr_bytes": 0,
+          "output_flag_stdout_bytes": 0,
+          "secret_leaks": false
+        }
+      }
+    },
+    {
+      "name": "Live Read-Only MCP Protocol (Token-Budgeted & Cached)",
+      "passed": true,
+      "init_ms": 3.25,
+      "status_ms": 33.0,
+      "get_contract_ms": 33.69,
+      "get_contract_est_tokens": 477,
+      "trace_page0_ms": 284.4,
+      "trace_page0_est_tokens": 490,
+      "trace_page0_bytes": 2066,
+      "trace_page1_ms": 288.27,
+      "trace_page1_est_tokens": 490,
+      "check_ms": 357.76,
+      "check_verdict": "PASS",
+      "allow_mutate": false
+    }
+  ]
+}
