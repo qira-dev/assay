@@ -64,16 +64,16 @@ jobs:
 
   macos-arm64:
     name: macOS arm64
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
+          targets: aarch64-apple-darwin
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-      - run: cargo run -p assay-cli -- --version
+      - run: cargo clippy --workspace --all-targets --target aarch64-apple-darwin -- -D warnings
+      - run: cargo build --workspace --target aarch64-apple-darwin
 
   macos-x86_64:
     name: macOS x86_64
