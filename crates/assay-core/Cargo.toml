@@ -6,7 +6,17 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "assay-core crate for the assay verification engine."
+description = "Core pure data model, canonical hashing, redaction, path guard, config, and verdict engine for assay."
+
+[dependencies]
+hex = "0.4"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+toml = "0.8"
+unicode-normalization = "0.1"
 
 [lints]
 workspace = true
