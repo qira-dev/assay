@@ -6,7 +6,16 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "assay-spec crate for the assay verification engine."
+description = "Hybrid Markdown/TOML/YAML specification parser, EARS linter, unit/glossary checks, and importers for assay."
+
+[dependencies]
+assay-core = { path = "../assay-core", version = "0.1.0" }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = "0.8"
+yaml-rust2 = "0.10"
 
 [lints]
 workspace = true
