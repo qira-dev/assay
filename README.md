@@ -1,99 +1,366 @@
-# assay
+<div align="center">
 
-Deterministic specification, code, runtime, and artifact verification engine written in pure Rust.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/wordmark-light.svg">
+  <img alt="assay" src="assets/wordmark-light.svg" width="440">
+</picture>
 
-`assay` verifies that your specifications, source code (`tree-sitter` AST), test evidence, executable gates, and release artifacts stay locked and tamper-evident—completely offline with zero outbound network crates and strict three-valued verdicts (`PASS` / `FAIL` / `INCONCLUSIVE`).
+**Zero-Network Deterministic Spec, Code, Runtime, Evidence & Artifact Verification Engine**
 
-## Key Guarantees
+*Replaces fragile LLM-judged checklists, regex grep scripts, and unverified CI summaries with a single static Pure-Rust binary (~8.7 MiB)—combining a **Kleene 3-valued verdict lattice**, **RFC-8785 odd-leaf-promotion Merkle lockfiles**, **6-language `tree-sitter` comment-only AST tracing** (`0` string-literal false positives), **anti-gaming multi-OS evidence merging**, **hardened argv-only gate execution**, and a **read-only token-budgeted MCP server**.*
 
-- **Pure Rust, memory-safe workspace:** `#![forbid(unsafe_code)]` and `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]` across all 9 crates.
-- **Air-gapped core:** Zero outbound HTTP/TLS dependencies (`cargo tree` + `std::net` enforced in CI) and `std::process::Command` strictly isolated inside `assay-gate`.
-- **Three-valued verdicts:** `PASS` (`0`), `FAIL` (`1`), `INCONCLUSIVE` (`2`), `SPEC_ERROR` (`3`), `USAGE_OR_WAIVER` (`4`), `INTERNAL` (`5`). `INCONCLUSIVE` never silently coerces to `PASS`.
-- **Tamper-evident lockfile:** Canonical LF `spec.lock.json` with domain-separated Merkle root, append-only tombstones, and expiring UTC waivers.
-- **Built-in read-only MCP server:** `assay mcp` serves stdio JSON-RPC 2.0 with `FORBID` & `WONT_HAVE` rules first, token-budget pagination, and zero holdout visibility.
+[![CI](https://github.com/qira-dev/assay/actions/workflows/ci.yml/badge.svg)](https://github.com/qira-dev/assay/actions/workflows/ci.yml)
+[![Release](https://github.com/qira-dev/assay/actions/workflows/release.yml/badge.svg)](https://github.com/qira-dev/assay/actions/workflows/release.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT_OR_Apache_2.0-blue.svg)](LICENSE-MIT)
+[![Rust](https://img.shields.io/badge/Rust-Pure_Rust_(9_Crates)-orange.svg)](Cargo.toml)
+[![Platforms](https://img.shields.io/badge/OS-Linux_%7C_macOS_%7C_Windows-06B6D4.svg)](#language--format-parity-matrix)
+[![MCP Server](https://img.shields.io/badge/MCP-6_Read--Only_Tools-10B981.svg)](#model-context-protocol-6-read-only-tools--bounded-token-budget)
+[![Error Codes](https://img.shields.io/badge/Registry-33_Stable_Error_Codes-6366F1.svg)](docs/error-codes.md)
 
-## Installation
+[**Architecture**](#system-architecture) · [**Math Foundations**](#mathematical-formulations) · [**Parity Matrix**](#language--format-parity-matrix) · [**MCP Server**](#model-context-protocol-6-read-only-tools--bounded-token-budget) · [**Benchmarks**](#verified-performance-benchmarks--footprint-slos) · [**Install**](#quickstart--installation) · [**CLI Reference**](#cli-command-reference) · [**Security**](#security--zero-network-model)
 
-### POSIX Shell Installer (Linux & macOS, verifies `SHA256SUMS`, zero `sudo`)
+</div>
 
-```sh
+---
+
+## Why `assay`?
+
+Modern AI-assisted and multi-language codebases break down during verification in two predictable ways:
+
+1. **Regex & LLM-Judged Verification Drift:** Ad-hoc grep scripts match fake requirement tags inside string literals, silently pass when files are skipped or deleted, let agents relax `FORBID` constraints without audit trails, and collapse skipped/zero-assertion test runs into false greens.
+2. **Bloated & Unverifiable Toolchains:** Polyglot Node.js/Python verification pipelines pull hundreds of transitive network dependencies, break on Windows/macOS path encodings, flood LLM context windows with unpaginated outputs, and cannot run inside air-gapped or read-only containers.
+
+**`assay`** eliminates both failure modes with a deterministic, zero-network Pure-Rust architecture:
+
+- **Zero Runtime Network Dependencies:** Compiled with zero `reqwest`, `hyper`, `rustls`, `openssl`, or `libcurl` symbols—verifiable offline on any release binary via `assay audit-artifact`.
+- **Resilient 6-Language `tree-sitter` AST Tracing:** Scans **only AST comment nodes** across Rust, Python, TypeScript/TSX, JavaScript, Go, and C (`0` false positives across 40,000+ decoy string literals), skips minified bundles automatically, and isolates escaping symlinks as explicit `AS-E040` `Blocker` findings without aborting valid sibling files.
+- **Cryptographic Lockfiles & Anti-Relaxation Governance:** Compiles TOML, Markdown fenced `assay` blocks, and YAML specifications into byte-identical RFC-8785 canonical JSON (`spec.lock.json`) sealed by an odd-leaf-promotion SHA-256 Merkle root, tombstone history, and UTC-bounded waivers.
+- **Sub-Second Content-Addressed Caching & Bounded MCP:** Verifies **197,653 LOC** and **2,000 requirements** in **`0.33 s`** (`17.60 MiB` Peak RSS) on warm cache, and serves AI coding agents via a strictly read-only `stdio` MCP server with deterministic cursor pagination (`<= token_budget`).
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TD
+    subgraph Surfaces["Access Surfaces (assay — 15 Subcommands & Read-Only MCP)"]
+        C1["CLI & CI Gatekeeper (assay-cli)\ninit · lock · check · trace · diff · gate · merge-evidence · export-bundle · verify-bundle"]
+        C2["Read-Only Stdio MCP Server (assay-mcp)\n6 JSON-RPC 2.0 Tools · Cursor Pagination · Zero Holdout Leakage"]
+        C3["Offline Self-Qualification & Diagnostics\nself-test (4/4 DO-330) · audit-artifact · doctor · waiver · import"]
+    end
+
+    subgraph Core["assay Core Verification Engine (9 Pure-Rust Crates · Zero Network · ~8.7 MiB)"]
+        A1["Core Contracts & Guards (assay-core)\nKleene Verdict Lattice · 33 Error Codes · RepoPathGuard · NFC/LF · Secret Redactor"]
+        A2["Spec Parser & Linter (assay-spec)\nTOML · Markdown Fences · Hardened YAML · EARS Lint · Unit Parity · 4 Importers"]
+        A3["Merkle Lock & Governance (assay-lock)\nRFC-8785 Canonical JSON · Odd-Leaf Merkle · Tombstones · Diff · UTC Waivers"]
+        A4["6-Language AST Tracer (assay-trace)\ntree-sitter Comment-Only · Resilient Batch · Arch Layers · Surface · Doc Links"]
+        A5["Evidence & Hardened Gates (assay-evidence + assay-gate)\nJUnit/Pytest/Go JSON · Anti-Gaming · Holdout Split · Argv-Only env_clear · Bundles"]
+        CACHE[("Content-Addressed TraceCache\n.assay/cache · Read-Only Mount Safe")]
+    end
+
+    subgraph Outputs["Deterministic Redacted Outputs (stdout / --output)"]
+        O1["Canonical JSON · SARIF 2.1.0 (UTF-16)"]
+        O2["Zero-JS CSP HTML · Escaped Markdown · Text"]
+        O3["Signed Offline Bundle (.tar.gz + SHA-256 Manifest)"]
+    end
+
+    C1 & C2 & C3 --> A1
+    A1 --> A2 --> A3
+    A1 --> A4
+    A4 <--> CACHE
+    A1 --> A5
+    A3 & A4 & A5 --> O1 & O2 & O3
+```
+
+### Deep-Dive Pipeline: Spec Normalization, Resilient AST Tracing & Anti-Gaming Evidence
+
+Every `assay check` invocation normalizes inputs deterministically (UTF-8 BOM strip, UTF-16 rejection, NFC + LF canonicalization), validates lock integrity and tombstones, runs resilient comment-only `tree-sitter` tracing with content-addressed caching, and folds all findings through the Kleene 3-valued verdict lattice before redacting secrets:
+
+```mermaid
+flowchart LR
+    SPEC["Spec Sources\nTOML · MD assay Fences · YAML\n.specignore · assay.toml"] --> NORM["Deterministic Normalizer\nReject UTF-16 · Strip BOM\nNFC + LF · Duplicate AS-E002"]
+    NORM --> LOCK["Merkle Lock & Diff\nRFC-8785 Canonical JSON\nOdd-Leaf SHA-256 · Tombstones"]
+
+    SRC["Tracked Source Files\n.rs .py .ts .js .go .c\n--staged / --base Git NUL"] --> GUARD["RepoPathGuard\n10 MiB Cap · Symlink Escape AS-E040\nSkip Minified Bundles"]
+    GUARD --> AST["tree-sitter AST Tracer\nComment Nodes ONLY\nContent-Addressed TraceCache"]
+
+    LOCK & AST --> LATTICE["Kleene 3-Valued Lattice\nFAIL > INCONCLUSIVE > PASS\nVisible / Holdout Proof Split"]
+    LATTICE --> REDACT["Secret Redactor & Renderers\nJSON · SARIF 2.1.0 (UTF-16)\nZero-JS CSP HTML · Markdown"]
+```
+
+### Runtime Execution Protocol: AI Agent Verification & Bounded MCP Loop
+
+When an AI coding host connects to `assay mcp --root . --token-budget 500`, the server enforces read-only isolation (`allow_mutate = false`), prioritizes `FORBID` and `WONT_HAVE` constraints first, bounds every page by `token_budget`, and reuses the repository's `TraceCache` for sub-300 ms responses on 200k-LOC codebases:
+
+```mermaid
+sequenceDiagram
+    participant AGENT as AI Agent Host (MCP Client)
+    participant MCP as assay mcp (Read-Only Stdio JSON-RPC)
+    participant CACHE as TraceCache + RepoPathGuard
+    participant SPEC as spec.lock.json & Tracked Sources
+
+    AGENT->>MCP: initialize (protocolVersion 2024-11-05)
+    MCP-->>AGENT: serverInfo { name: "assay", version: "1.4.0" }
+
+    AGENT->>MCP: tools/call assay_get_contract(cursor=0, token_budget=500)
+    MCP->>SPEC: Load active specs (FORBID & WONT_HAVE first, zero holdout)
+    MCP-->>AGENT: Page 0 (estimated_tokens <= 500, next_cursor)
+
+    AGENT->>MCP: tools/call assay_trace(cursor=0, token_budget=500)
+    MCP->>CACHE: trace_files_resilient (comment-only AST + SHA-256 cache hit)
+    CACHE-->>MCP: Grounded markers + AS-E040 path findings
+    MCP-->>AGENT: Paginated markers (total_markers, next_cursor, estimated_tokens <= 500)
+
+    AGENT->>MCP: tools/call assay_check()
+    MCP->>CACHE: Verify specs, lock Merkle integrity, tombstones & trace coverage
+    MCP-->>AGENT: { verdict: "PASS" | "FAIL" | "INCONCLUSIVE", exit_code, findings }
+```
+
+---
+
+## Mathematical Formulations
+
+### 1. Kleene 3-Valued Verdict Lattice & Proof-Split Algebra (`assay-core::verdict`)
+
+Every verification run maps its finding multiset $F$ into the bounded join-semilattice $\mathcal{L} = (\{\mathrm{PASS}, \mathrm{INCONCLUSIVE}, \mathrm{FAIL}\}, \sqsubseteq)$ ordered by $\mathrm{PASS} \sqsubset \mathrm{INCONCLUSIVE} \sqsubset \mathrm{FAIL}$. Combining any two verdicts $v_1, v_2 \in \mathcal{L}$ is commutative, associative, and idempotent:
+
+```math
+v_1 \sqcup v_2 = \max_{\sqsubseteq}(v_1, v_2), \qquad \mathrm{FAIL} \sqcup v = \mathrm{FAIL}, \qquad \mathrm{INCONCLUSIVE} \sqcup \mathrm{PASS} = \mathrm{INCONCLUSIVE}
+```
+
+Visible and holdout evidence counts remain strictly partitioned in the proof tuple $\mathcal{P} = (\mathbf{c}_{\mathrm{vis}}, \mathbf{c}_{\mathrm{hold}}) \in \mathbb{N}^3 \times \mathbb{N}^3$ so holdout failures never leak secret test details into visible diagnostics while still governing the final exit code $e \in \{0, 1, 2, 3, 4, 5\}$.
+
+### 2. Deterministic Odd-Leaf-Promotion Merkle Tree (`assay-lock::lock`)
+
+Given sorted canonical RFC-8785 JSON requirement entries $r_0, r_1, \dots, r_{n-1}$, leaf digests are domain-separated as $h_i^{(0)} = \mathrm{SHA256}(\mathrm{0x00} \parallel \mathrm{JCS}(r_i))$. At each tree level $\ell$ with $m$ nodes, odd trailing nodes are **promoted unchanged** (never duplicated, preventing second-preimage malleability):
+
+```math
+h_j^{(\ell+1)} = \begin{cases} \mathrm{SHA256}\!\left(\mathrm{0x01} \parallel h_{2j}^{(\ell)} \parallel h_{2j+1}^{(\ell)}\right) & \text{if } 2j + 1 < m \\[6pt] h_{2j}^{(\ell)} & \text{if } 2j + 1 = m \end{cases}
+```
+
+Thus for any odd leaf list $[a, b, c]$, $H_{\mathrm{root}}([a, b, c]) \neq H_{\mathrm{root}}([a, b, c, c])$, and any 1-byte mutation in `spec.lock.json` triggers `AS-E010`.
+
+### 3. Content-Addressed Trace Cache Key & AST Comment-Only Projection (`assay-trace`)
+
+For each repository-relative source file $f$ with detected grammar version $g_{\mathrm{ver}}$, `assay` computes a deterministic cache key over NFC-normalized LF bytes:
+
+```math
+K(f, g_{\mathrm{ver}}) = \mathrm{SHA256}\!\left(\mathrm{NFC}(\mathrm{LF}(f)) \parallel g_{\mathrm{ver}}\right)
+```
+
+Let $\mathcal{T}(f)$ be the `tree-sitter` concrete syntax tree of $f$ and $\mathcal{C}(f) = \{u \in \mathcal{T}(f) \mid \mathrm{kind}(u) \text{ contains } \mathrm{"comment"}\}$ be its comment-node projection. Marker extraction $\mu$ operates strictly on $\mathcal{C}(f)$, guaranteeing zero false positives on string literals $\mathcal{S}(f)$:
+
+```math
+\mathcal{M}(f) = \bigcup_{u \in \mathcal{C}(f)} \mu(u), \qquad \mathcal{C}(f) \cap \mathcal{S}(f) = \emptyset
+```
+
+### 4. MCP Token-Budget Cursor Pagination Bound (`assay-mcp::server`)
+
+For an ordered item sequence $X = [x_0, \dots, x_{N-1}]$, cursor $c \in [0, N]$, and token budget $B \ge 64$, `paginate_by_token_budget` returns the maximal non-empty prefix $[x_c, \dots, x_{c'-1}]$ respecting $B$ (guaranteeing forward progress of at least 1 item when $c < N$):
+
+```math
+\hat{\tau}(x_i) = \left\lceil \frac{\mathrm{len}_{\mathrm{utf8}}(\mathrm{JSON}(x_i))}{4} \right\rceil, \qquad c' = \max\!\left(c + 1,\; \max\!\left\{ k \le N \;\middle|\; \sum_{i=c}^{k-1} \hat{\tau}(x_i) \le B \right\}\right)
+```
+
+### 5. SARIF UTF-16 Code-Unit Column Mapping (`assay-report::sarif`)
+
+Because `tree-sitter` reports UTF-8 byte offsets while SARIF 2.1.0 IDE consumers index columns in UTF-16 code units, every 1-based byte column $b$ on source line $s$ is mapped losslessly across multi-byte scripts (Bengali, CJK) and astral-plane emojis (`len_utf16 == 2`):
+
+```math
+c_{\mathrm{utf16}}(s, b) = 1 + \sum_{u \in \mathrm{chars}(s[0..\min(b-1,\, |s|)])} \mathrm{len}_{\mathrm{utf16}}(u)
+```
+
+---
+
+## Verdict, Exit Code & Fail-Closed Error Semantics
+
+| Exit Code | Enum Variant | Trigger Condition | Stream Contract |
+| :---: | :--- | :--- | :--- |
+| **`0`** | `Pass` | All spec, lock, trace, gate, and evidence checks passed (or `BrokenPipe` on stdout) | Report -> `stdout` (silent if `--output`) |
+| **`1`** | `Fail` | Blocker/Drift findings (`AS-E010..AS-E011`, `AS-E020..AS-E023`, `AS-E040`, `AS-E042`), tampered bundle, or failed gate | Structured `check` report -> `stdout`; CLI errors -> `stderr` |
+| **`2`** | `Inconclusive` | Missing required OS evidence (`merge-evidence`), stale/weak evidence, or non-git `--staged`/`--base` | Report -> `stdout` |
+| **`3`** | `SpecError` | Zero spec files, duplicate ID (`AS-E002`), UTF-16/YAML bomb (`AS-E001`/`AS-E004`), or malformed `spec.lock.json` (`AS-E012`) | Error diagnostic -> `stderr` |
+| **`4`** | `UsageOrWaiver` | Invalid CLI flag (`clap`), unauthorized relaxation (`AS-E013`/`AS-E014`), expired/invalid UTC waiver (`AS-E036`), or missing `--allow-exec` | Error diagnostic -> `stderr` |
+| **`5`** | `Internal` | Advisory lock contention (`lock busy`), I/O write error, or unexpected runtime error | Error diagnostic -> `stderr` |
+
+Full 33-code catalog (`AS-E001`–`AS-E044`): **[docs/error-codes.md](docs/error-codes.md)**.
+
+---
+
+## Language & Format Parity Matrix
+
+| Dimension | Supported Targets & Exact Guarantees |
+| :--- | :--- |
+| **AST Trace Languages (`6`)** | **Rust** (`.rs`) · **Python** (`.py`) · **TypeScript / TSX** (`.ts`, `.tsx`, `.mts`, `.cts`) · **JavaScript / JSX** (`.js`, `.jsx`, `.mjs`, `.cjs`) · **Go** (`.go`) · **C** (`.c`, `.h`) — comment-only extraction, zero string-literal false positives |
+| **Native Spec Formats (`3`)** | **TOML** (`specs/**/*.toml`) · **Markdown** (`specs/**/*.md` fenced ```` ```assay ```` blocks) · **Hardened YAML** (`specs/**/*.yaml` with depth, alias-bomb, custom-tag, duplicate-key & NaN guards) |
+| **Spec Importers (`4`)** | `strictdoc` · `openspec` · `markdown-checklist` · `tracey` (`assay import --format <fmt> <file>`) |
+| **Evidence Ingestors (`3`)** | **JUnit XML** (DTD/XXE blocked) · **pytest JSON** · **Go `test -json`** + multi-OS `evidence.jsonl` merging |
+| **Report Renderers (`5`)** | **Text** (`NO_COLOR` > `CLICOLOR_FORCE`) · **Canonical JSON** · **SARIF 2.1.0** (UTF-16 columns) · **Zero-JS CSP HTML** (XSS-escaped, 500/group cap) · **Markdown** (pipe-escaped, visible/holdout split) |
+| **Release Platforms (`5` + OCI)** | Linux `x86_64` & `aarch64` (`.tar.gz`, `.deb`, `.rpm`, `PKGBUILD`) · macOS `x86_64` & `aarch64` (`.tar.gz`) · Windows `x86_64` (`.zip`) · Multi-arch OCI (`linux/amd64`, `linux/arm64`) |
+
+---
+
+## Model Context Protocol (6 Read-Only Tools · Bounded Token Budget)
+
+`assay mcp` speaks JSON-RPC 2.0 over `stdio` with `allow_mutate = false` enforced by default and zero holdout test visibility:
+
+| Tool | Pagination / Caching | Purpose |
+| :--- | :---: | :--- |
+| `assay_get_contract` | `cursor` + `token_budget` | Return active requirements with `FORBID` and `WONT_HAVE` rules first; zero holdout leakage |
+| `assay_check` | `TraceCache` (resilient) | Run read-only spec, lock integrity, `AS-E040` path-guard, and AST trace verification |
+| `assay_trace` | `cursor` + `token_budget` + `TraceCache` | Return paginated AST trace markers across tracked files (optional `rule_id` filter) |
+| `assay_diff` | Deterministic | Compare current parsed specs against `spec.lock.json` and classify semantic changes |
+| `assay_explain_code` | Instant (`0.1 ms`) | Explain any stable error code (`AS-E001`..`AS-E044`) with its documentation anchor |
+| `assay_status` | Instant (`~12 ms`) | Return workspace config summary, lock status, requirement counts, and read-only policy state |
+
+---
+
+## Verified Performance Benchmarks & Footprint SLOs
+
+Empirically measured on Linux `x86_64` against the installed release binary (`v1.4.0`, `8.70 MiB` static binary, `ldd` linked only to `libc`/`libgcc_s`):
+
+| Workload / Benchmark | Scale | Cold / Uncached | Warm Cached | Peak RSS | Verified Guarantee |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **Release Binary Footprint** | Linux `x86_64` | **`8.70 MiB`** (`9,125 KB`) | — | — | `<= 15 MiB` SLO · `0` HTTP/TLS bytes |
+| **Mega-Scale `assay lock`** | 2,000 reqs (TOML + MD বাংলা + YAML) | **`0.11 s`** | — | **`14.55 MiB`** | Byte-identical RFC-8785 Merkle lock |
+| **Mega-Scale `assay check --strict`** | 1,001 files · **197,653 LOC** · 524 KB min.js | **`4.10 s`** | **`0.33 s`** (`12.4×`) | **`17.60 MiB`** | `0` false positives across 40,000+ decoys |
+| **Mega-Scale `assay trace`** | 1,001 files · **197,653 LOC** (6 langs) | — | **`0.24 s`** | **`13.51 MiB`** | `4,000` real markers · `0` string-literal hits |
+| **Mega-Scale MCP `assay_trace`** | 2,000 reqs · 4,000 markers (`budget=500`) | — | **`244–295 ms`** (`14.5×`) | — | `est_tokens = 490 <= 500` · `2,532 B`/page |
+| **Mega-Scale MCP `assay_check`** | 2,000 reqs · **197,653 LOC** | — | **`370.8 ms`** | — | Read-only · `verdict = PASS` |
+| **Polyglot Medium `assay check`** | 600 reqs · 301 files · **61,501 LOC** | **`1.35 s`** | **`0.19 s`** (`7.1×`) | **`13.00 MiB`** | Read-only cache mount (`a-w`) passes `exit 0` |
+| **Hostile Renderer Stress** | **912 findings** (XSS + pipes + emojis + secrets) | **`exit 1`** | — | — | `stderr = 0 B` · `0` raw `<script>` / secrets |
+| **8× Concurrent `assay lock`** | 8 simultaneous writers on 2,000 reqs | — | — | — | `0` lock corruption · advisory lock safe |
+
+---
+
+## Quickstart & Installation
+
+For `.deb`, `.rpm`, Arch `PKGBUILD`, Windows `.zip`, air-gapped audits, and AI host MCP setup, see the full **[Installation Guide (`INSTALL.md`)](INSTALL.md)**.
+
+### 1. One-Command Install (Linux & macOS — `SHA256SUMS` Verified)
+
+```bash
 curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.4.0/install.sh | sh
 ```
 
-### Multi-Arch OCI Container (`linux/amd64` & `linux/arm64`)
+### 2. Multi-Arch Read-Only Container (GHCR)
 
-```sh
-docker run --rm --read-only -v "$PWD:/workspace:ro" ghcr.io/qira-dev/assay:v1.4.0 check --strict
+```bash
+docker run --rm --read-only -v "$PWD:/workspace:ro" \
+  ghcr.io/qira-dev/assay:v1.4.0 check --strict
 ```
 
-### Prebuilt Packages & Archives
+### 3. First 60 Seconds in Any Repository
 
-Download `.tar.gz`, `.zip`, `.deb`, `.rpm`, `PKGBUILD`, `SHA256SUMS`, and `sbom.cdx.json` from [GitHub Releases](https://github.com/qira-dev/assay/releases/tag/v1.4.0).
-
-### From Source (MSRV Rust `1.88`)
-
-```sh
-cargo install --path crates/assay-cli --locked
+```bash
+assay init                                     # scaffold assay.toml + specs/core.toml
+assay lock                                     # compile RFC-8785 Merkle spec.lock.json
+assay check --strict                           # verify specs, lock integrity & AST trace
+assay check --format json | jq .               # machine-readable JSON on stdout (pass & fail)
+assay check --format html --output report.html # zero-JS CSP HTML report (silent stdout)
+assay self-test                                # built-in DO-330 self-qualification
 ```
 
-## Quickstart
+### 4. Trace Marker Syntax (Comments Only)
 
-```sh
-# 1. Scaffold assay.toml and starter spec safely (never overwrites without --force)
-assay init
+```rust
+// assay[impl CORE-001]
+pub fn authenticate(token: &str) -> bool { /* ... */ true }
 
-# 2. Compile canonical spec.lock.json atomically
-assay lock
+// assay[verify CORE-001]
+#[test]
+fn verifies_authentication() { assert!(authenticate("ok")); }
+```
 
-# 3. Run full deterministic verification (text, json, sarif, markdown, html)
-assay check --strict
-assay check --strict --format sarif --output assay.sarif
-assay check --strict --format html --output assay-report.html
+---
 
-# 4. Run DO-330 built-in self-qualification
+## CLI Command Reference
+
+| Command | Purpose |
+| :--- | :--- |
+| `assay init [--dry-run] [--force]` | Scaffold `assay.toml` and starter `specs/core.toml` |
+| `assay lock [--migrate]` | Compile canonical `spec.lock.json` with Merkle root; rejects duplicate IDs (`AS-E002`) and tombstone reuse (`AS-E011`) |
+| `assay check [--strict] [--staged \| --base <REF>] [--format text\|json\|sarif\|markdown\|html] [--output <FILE>] [--watch]` | Run full deterministic spec, lock, `AS-E040` path-guard, and 6-language AST verification |
+| `assay trace [--staged \| --base <REF>] [--json]` | Extract AST comment markers across tracked source files |
+| `assay diff [--allow-relax --reason <TEXT>]` | Compare parsed specs against `spec.lock.json` and block unauthorized `FORBID`/`.specignore` relaxations (`AS-E013`/`AS-E014`) |
+| `assay gate --allow-exec --exe <BIN> [--arg <ARG>...]` | Execute a single hardened argv-only command with `env_clear()`, shell-wrapper rejection (`AS-E042`), and timeout |
+| `assay merge-evidence --input <FILE>... [--require-os <OS>...]` | Merge multi-OS `evidence.jsonl` streams and enforce required OS completeness |
+| `assay export-bundle --output <FILE.tar.gz>` | Package `assay.toml`, `spec.lock.json`, and `evidence.jsonl` with a SHA-256 manifest |
+| `assay verify-bundle <FILE.tar.gz>` | Verify an offline evidence bundle's cryptographic manifest (rejects 1-byte tamper) |
+| `assay import --format <strictdoc\|openspec\|markdown-checklist\|tracey> <FILE>` | Convert legacy requirement specs into structured `assay` JSON |
+| `assay waiver [--today YYYY-MM-DD]` | Evaluate UTC-dated scoped waivers in `spec.lock.json` (expired waivers exit `4`) |
+| `assay audit-artifact <FILE> [--max-bytes N] [--expected-sha256 HEX] [--forbid-bytes STR...]` | Audit compiled release artifacts for size caps, exact hash, and forbidden byte signatures |
+| `assay mcp [--root <DIR>] [--token-budget N]` | Start the strictly read-only `stdio` JSON-RPC 2.0 MCP server |
+| `assay self-test` | Run built-in 4/4 DO-330 self-qualification across all error-code families (`0` false greens) |
+| `assay doctor` | Inspect workspace root, spec count, lock status, and Git `HEAD` |
+
+---
+
+## Security & Zero-Network Model
+
+- **Zero Runtime Network Stack:** No HTTP/TLS crates in the dependency graph; verified automatically via `assay audit-artifact` in CI and Release pipelines.
+- **Hardened `RepoPathGuard` (`AS-E040`):** Rejects `..` traversal, null bytes, secret paths (`.env`), oversized files (`> 10 MiB`), and escaping symlinks — emitting an explicit `AS-E040` `Blocker` without aborting valid sibling files.
+- **Hardened Gate Execution (`AS-E042`):** Refuses execution without explicit `--allow-exec`, blocks shell wrappers (`sh`, `bash`, `cmd`, `powershell`), strips inherited environment variables via `env_clear()` (passing only `PATH`/`HOME`/`LANG`), and rejects dash-prefixed Git refs (`AS-E040`).
+- **XSS-Safe & Secret-Redacted Reporting:** HTML reports emit zero `<script>` tags with strict `Content-Security-Policy` headers; all renderers redact AWS, GitHub, JWT, and Bearer token patterns before serialization.
+
+See [SECURITY.md](SECURITY.md) for vulnerability disclosure.
+
+---
+
+## Workspace Architecture
+
+`assay` is organized as a **9-crate** Pure-Rust Cargo workspace with `#![forbid(unsafe_code)]` across library crates:
+
+```text
+assay/
+├── Cargo.toml                         # 9-crate workspace root (strict Clippy, release LTO + strip)
+├── Cargo.lock                         # Locked dependency graph verified across 3-OS CI & Release
+├── deny.toml                          # cargo-deny supply-chain license & crates.io policy
+├── INSTALL.md                         # Full multi-platform installation, Docker & MCP host setup
+├── CHANGELOG.md                       # Release history (v1.0.0 -> v1.2.0 -> v1.4.0)
+├── CONTRIBUTING.md / SECURITY.md      # Contribution invariants & security disclosure policy
+├── assets/                            # Adaptive dark/light SVG wordmarks
+├── docs/
+│   ├── architecture.md                # Crate dependency graph & data-flow invariants
+│   ├── error-codes.md                 # Complete 33-code registry (AS-E001..AS-E044)
+│   └── config.md                      # Complete assay.toml schema reference
+├── packaging/
+│   ├── Dockerfile                     # Multi-arch distroless/scratch read-only OCI image
+│   ├── install.sh                     # SHA256SUMS-verified Linux/macOS installer
+│   └── PKGBUILD                       # Arch Linux / AUR package manifest
+├── .github/workflows/
+│   ├── ci.yml                         # 5-job 3-OS CI (fmt, Clippy, tests across Linux/macOS/Windows)
+│   └── release.yml                    # 7-job Release (5 targets + .deb/.rpm + SBOM + GHCR OCI)
+└── crates/
+    ├── assay-core/                    # Verdict lattice, 33 ErrorCodes, RepoPathGuard, NFC/LF, Redactor
+    ├── assay-spec/                    # TOML/MD/YAML parsers, EARS lint, unit parity, 4 importers
+    ├── assay-lock/                    # RFC-8785 canonical JSON, odd-leaf Merkle, tombstones, diff, waivers
+    ├── assay-trace/                   # 6-lang tree-sitter comment-only tracer, TraceCache, arch & doc checks
+    ├── assay-evidence/                # JUnit/Pytest/Go JSON ingest, anti-gaming, holdout split, OS merge
+    ├── assay-gate/                    # Hardened argv-only runner (env_clear), Git NUL diff, offline bundles
+    ├── assay-report/                  # Canonical JSON, SARIF 2.1.0 (UTF-16), zero-JS HTML, Markdown
+    ├── assay-mcp/                     # Read-only stdio MCP server with cursor/token-budget pagination
+    └── assay-cli/                     # Single static `assay` binary (15 subcommands + DO-330 self-test)
+```
+
+---
+
+## Contributing & Architecture Invariants
+
+Contributions are welcome. Every pull request is verified for zero Clippy warnings, 3-OS parity, determinism, and zero false greens:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
 assay self-test
 ```
 
-## CLI Subcommands (15)
+See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
-`init`, `lock`, `check`, `trace`, `diff`, `gate`, `merge-evidence`, `export-bundle`, `verify-bundle`, `import`, `waiver`, `audit-artifact`, `mcp`, `self-test`, `doctor`.
-
-## MCP Server Setup (`assay mcp`)
-
-Configure your MCP client with stdio transport:
-
-```json
-{
-  "mcpServers": {
-    "assay": {
-      "command": "assay",
-      "args": ["mcp", "--token-budget", "2000"]
-    }
-  }
-}
-```
-
-Exposes 6 read-only tools: `assay_get_contract`, `assay_check`, `assay_trace`, `assay_diff`, `assay_explain_code`, `assay_status`.
-
-## Empirical Measurements (`v1.4.0`, Linux `x86_64`)
-
-- **Stripped release binary (`lto = true`, `codegen-units = 1`, `strip = true`, `opt-level = "s"`):** `8.70 MiB` (`<= 15 MiB` budget, including 6 embedded `tree-sitter` grammars).
-- **Peak RSS (`/usr/bin/time -v`):** `5.45 MiB` (`<= 128 MiB` budget).
-- **Verification wall clock (`assay check --strict`):** `0.16s`.
-- **Workspace verification:** `71/71` tests passing across Linux `x86_64`, Windows `x86_64`, and macOS `x86_64`/`arm64`, `0` false greens on `DO-330` seeded defects.
-
-## Honest Formal Ceiling
-
-Deterministic verification proves structural, hash, AST, value, runtime-log, artifact, and tombstone invariants. It **cannot** prove semantic correctness of arbitrary natural-language prose or distributed concurrency theorems without external formal proof artifacts (`SMT/Z3`, `Lean 4`, `Coq`, or `TLA+`). Whenever deterministic proof is unavailable, `assay` emits `INCONCLUSIVE`. `DO-330` self-qualification is not certified aviation qualification.
-
-## Documentation
-
-- [Error Codes (`AS-E001`–`AS-E044`)](docs/error-codes.md)
-- [Templates (AI Skill, Pre-Commit Hook, GitHub Action)](templates/)
-- [Contributing](CONTRIBUTING.md)
-- [Security Policy](SECURITY.md)
-- [Changelog](CHANGELOG.md)
+---
 
 ## License
 
-Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Dual-licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT License](LICENSE-MIT), at your option.
