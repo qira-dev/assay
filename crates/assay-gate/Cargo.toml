@@ -6,7 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "assay-gate crate for the assay verification engine."
+description = "Sole subprocess-spawning crate for assay: hardened git diff, argv-only gates, JSON-over-stdio plugins, golden snapshots, artifact audit, and offline bundles."
+
+[dependencies]
+assay-core = { version = "0.1.0", path = "../assay-core" }
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tar = "0.4"
+thiserror = "2"
 
 [lints]
 workspace = true
