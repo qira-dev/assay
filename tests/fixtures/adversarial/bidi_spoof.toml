@@ -1,0 +1,4 @@
+[[requirements]]
+id = "SEC​-001"
+title = "Bidi spoof"
+statement = "The system shall reject ‮evil.exe"

@@ -31,3 +31,9 @@ unsafe_code = "forbid"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"
