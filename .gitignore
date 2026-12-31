@@ -1,5 +1,6 @@
 # Build & runtime artifacts
 /target/
+/.assay/
 *.log
 .DS_Store
 Thumbs.db

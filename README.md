@@ -36,7 +36,7 @@ Modern AI-assisted and multi-language codebases break down during verification i
 - **Zero Runtime Network Dependencies:** Compiled with zero `reqwest`, `hyper`, `rustls`, `openssl`, or `libcurl` symbols—verifiable offline on any release binary via `assay audit-artifact`.
 - **Resilient 6-Language `tree-sitter` AST Tracing:** Scans **only AST comment nodes** across Rust, Python, TypeScript/TSX, JavaScript, Go, and C (`0` false positives across 40,000+ decoy string literals), skips minified bundles automatically, and isolates escaping symlinks as explicit `AS-E040` `Blocker` findings without aborting valid sibling files.
 - **Cryptographic Lockfiles & Anti-Relaxation Governance:** Compiles TOML, Markdown fenced `assay` blocks, and YAML specifications into byte-identical RFC-8785 canonical JSON (`spec.lock.json`) sealed by an odd-leaf-promotion SHA-256 Merkle root, tombstone history, and UTC-bounded waivers.
-- **Sub-Second Content-Addressed Caching & Bounded MCP:** Verifies **197,653 LOC** and **2,000 requirements** in **`0.33 s`** (`17.60 MiB` Peak RSS) on warm cache, and serves AI coding agents via a strictly read-only `stdio` MCP server with deterministic cursor pagination (`<= token_budget`).
+- **Sub-Second Content-Addressed Caching & Bounded MCP:** Verifies **194,167 LOC** and **2,000 requirements** in **`0.37 s`** (`16.66 MiB` Peak RSS) on warm cache, and serves AI coding agents via a strictly read-only `stdio` MCP server with deterministic cursor pagination (`<= token_budget`).
 
 ---
 
@@ -327,9 +327,9 @@ assay/
 ├── CONTRIBUTING.md / SECURITY.md      # Contribution invariants & security disclosure policy
 ├── assets/                            # Adaptive dark/light SVG wordmarks
 ├── docs/
-│   ├── architecture.md                # Crate dependency graph & data-flow invariants
-│   ├── error-codes.md                 # Complete 33-code registry (AS-E001..AS-E044)
-│   └── config.md                      # Complete assay.toml schema reference
+│   └── error-codes.md                 # Complete 33-code registry (AS-E001..AS-E044)
+├── templates/                         # Ready-to-use CI workflow, pre-commit hook & agent skill
+├── tests/fixtures/adversarial/        # BiDi spoof, YAML bomb, XXE JUnit & unclosed fence fixtures
 ├── packaging/
 │   ├── Dockerfile                     # Multi-arch distroless/scratch read-only OCI image
 │   ├── install.sh                     # SHA256SUMS-verified Linux/macOS installer
