@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# Multi-arch OCI image (linux/amd64 + linux/arm64) using debian:bookworm-slim + ca-certificates + git + non-root (`B15_Q097`).
-FROM debian:bookworm-slim
+# Multi-arch OCI image (linux/amd64 + linux/arm64) using ubuntu:24.04 + ca-certificates + git + non-root (`B15_Q097`).
+FROM ubuntu:24.04
 
 ARG TARGETARCH
 
