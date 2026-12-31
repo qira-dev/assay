@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a bug or verification discrepancy in assay
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and the expected behavior.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: assay version / commit SHA
+      placeholder: "e.g. assay 0.1.0 (abc1234)"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction steps
+      description: Exact command, input, and exit code.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Linux (x86_64)
+        - Linux (aarch64)
+        - Windows (x86_64)
+        - macOS (arm64)
+        - macOS (x86_64)
+    validations:
+      required: true

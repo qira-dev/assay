@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/assay-core",
+  "crates/assay-spec",
+  "crates/assay-lock",
+  "crates/assay-trace",
+  "crates/assay-evidence",
+  "crates/assay-gate",
+  "crates/assay-report",
+  "crates/assay-mcp",
+  "crates/assay-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.78"
+license = "MIT OR Apache-2.0"
+authors = ["qira-dev"]
+repository = "https://github.com/qira-dev/assay"
+homepage = "https://github.com/qira-dev/assay"
+description = "Deterministic spec, code, runtime, and artifact verification engine written in pure Rust."
+keywords = ["verification", "spec-driven", "static-analysis", "rust", "ci"]
+categories = ["command-line-utilities", "development-tools"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

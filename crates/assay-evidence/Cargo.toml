@@ -1,0 +1,12 @@
+[package]
+name = "assay-evidence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "assay-evidence crate for the assay verification engine."
+
+[lints]
+workspace = true

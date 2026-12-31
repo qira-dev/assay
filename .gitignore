@@ -1,0 +1,18 @@
+# Build & runtime artifacts
+/target/
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+
+# Internal local-only governance, planning & audit records (Rule 13 — Pure-Code Only on GitHub)
+/AGENTS.md
+/BLUEPRINT.md
+/ROADMAP.md
+/PLANNING.md
+/dashboard.md
+/AUDIT/
+/docs/audits/
+/scripts/push-branch.sh
