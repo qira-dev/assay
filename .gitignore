@@ -1,6 +1,8 @@
 # Build & runtime artifacts
 /target/
 /.assay/
+__pycache__/
+*.pyc
 *.log
 .DS_Store
 Thumbs.db
