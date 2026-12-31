@@ -6,7 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "assay-evidence crate for the assay verification engine."
+description = "Structured test ingest, anti-gaming, holdout anti-leak, independence, and statistical budgets for assay."
+
+[dependencies]
+assay-core = { version = "0.1.0", path = "../assay-core" }
+quick-xml = "0.43"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
 
 [lints]
 workspace = true
