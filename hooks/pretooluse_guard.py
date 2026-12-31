@@ -84,7 +84,10 @@ def main() -> int:
                 "Bypassing pre-commit verification with `git commit --no-verify` is blocked in an "
                 "assay-governed repository. Fix the failing check instead."
             )
-        if re.search(r"(?:>|>>|\bsed\s+-i\b|\btee\b|\brm\b|\bmv\b|\bcp\b).*?(?:spec\.lock\.json|\.specignore)", cmd):
+        if re.search(
+            r"(?:>|>>|\bsed\s+-i\b|\btee\b|\brm\b|\bmv\b|\bcp\b|\btruncate\b|\bperl\s+-i\b|\bpython3?\s+-c\b|\bnode\s+-e\b).*?(?:spec\.lock\.json|\.specignore)",
+            cmd,
+        ):
             return deny(
                 "Direct shell mutation of `spec.lock.json` or `.specignore` is blocked by assay PreToolUse guard. "
                 "Use `assay lock` for lockfile updates or ask the user for explicit approval."

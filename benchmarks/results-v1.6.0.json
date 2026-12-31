@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2026-12-31T21:31:35Z",
+  "generated_at_utc": "2026-12-31T21:49:23Z",
   "system": {
     "os": "Linux",
     "release": "7.0.0-56-generic",
@@ -10,17 +10,17 @@
     "memory_gib": 15.03,
     "python": "3.14.4"
   },
-  "total_wall_sec": 7.46,
+  "total_wall_sec": 8.06,
   "score": "6/6",
   "all_passed": true,
   "suites": [
     {
       "name": "Binary Hygiene, Zero-Network & DO-330 Self-Test",
       "passed": true,
-      "version": "assay 1.4.0",
-      "binary_bytes": 9131944,
+      "version": "assay 1.6.0",
+      "binary_bytes": 9130408,
       "binary_mib": 8.71,
-      "sha256": "6316335a4effb906ccd7055ee293fae4539d95d6635f8438f82c6681170d6e7c",
+      "sha256": "4ebe687e6891fa9f20b2e73545c144cd7ca2e6fa85570b07e2ecf894ca3706fb",
       "audit_artifact_exit": 0,
       "ldd_libs": [
         "linux-vdso.so.1",
@@ -30,7 +30,7 @@
       ],
       "network_libs_found": [],
       "self_test_exit": 0,
-      "self_test_wall_sec": 0.0051,
+      "self_test_wall_sec": 0.006,
       "self_test_summary": "assay self-test: PASS (4/4 DO-330 checks, 0 false greens, 33 error codes)"
     },
     {
@@ -45,15 +45,15 @@
         "languages": 6
       },
       "merkle_root": "a67f66026d832fbe9a555f3730219c1d973d92ddf62183fae0ad668e3a5dfc69",
-      "lock_wall_sec": 0.0814,
-      "lock_peak_rss_mib": 14.57,
-      "cold_check_wall_sec": 3.7001,
-      "cold_check_peak_rss_mib": 18.14,
-      "warm_check_median_sec": 0.3688,
-      "warm_check_peak_rss_mib": 16.66,
-      "cache_speedup_x": 10.03,
-      "trace_wall_sec": 0.3173,
-      "trace_peak_rss_mib": 18.14,
+      "lock_wall_sec": 0.0951,
+      "lock_peak_rss_mib": 14.78,
+      "cold_check_wall_sec": 4.1186,
+      "cold_check_peak_rss_mib": 19.17,
+      "warm_check_median_sec": 0.3803,
+      "warm_check_peak_rss_mib": 16.64,
+      "cache_speedup_x": 10.83,
+      "trace_wall_sec": 0.3229,
+      "trace_peak_rss_mib": 18.68,
       "markers_extracted": 4000,
       "fake_decoy_hits": 0,
       "minified_bundle_skipped": true,
@@ -70,11 +70,11 @@
         0,
         0,
         0,
-        5,
+        0,
         0
       ],
-      "succeeded_count": 7,
-      "contention_exit5_count": 1,
+      "succeeded_count": 8,
+      "contention_exit5_count": 0,
       "merkle_intact": true
     },
     {
@@ -130,16 +130,16 @@
     {
       "name": "Live Read-Only MCP Protocol (Token-Budgeted & Cached)",
       "passed": true,
-      "init_ms": 3.25,
-      "status_ms": 33.0,
-      "get_contract_ms": 33.69,
+      "init_ms": 3.93,
+      "status_ms": 33.23,
+      "get_contract_ms": 34.36,
       "get_contract_est_tokens": 477,
-      "trace_page0_ms": 284.4,
+      "trace_page0_ms": 285.16,
       "trace_page0_est_tokens": 490,
       "trace_page0_bytes": 2066,
-      "trace_page1_ms": 288.27,
+      "trace_page1_ms": 289.44,
       "trace_page1_est_tokens": 490,
-      "check_ms": 357.76,
+      "check_ms": 360.21,
       "check_verdict": "PASS",
       "allow_mutate": false
     }

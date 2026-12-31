@@ -36,7 +36,7 @@ Modern AI-assisted and multi-language codebases break down during verification i
 - **Zero Runtime Network Dependencies:** Compiled with zero `reqwest`, `hyper`, `rustls`, `openssl`, or `libcurl` symbols—verifiable offline on any release binary via `assay audit-artifact`.
 - **Resilient 6-Language `tree-sitter` AST Tracing:** Scans **only AST comment nodes** across Rust, Python, TypeScript/TSX, JavaScript, Go, and C (`0` false positives across 40,000+ decoy string literals), skips minified bundles automatically, and isolates escaping symlinks as explicit `AS-E040` `Blocker` findings without aborting valid sibling files.
 - **Cryptographic Lockfiles & Anti-Relaxation Governance:** Compiles TOML, Markdown fenced `assay` blocks, and YAML specifications into byte-identical RFC-8785 canonical JSON (`spec.lock.json`) sealed by an odd-leaf-promotion SHA-256 Merkle root, tombstone history, and UTC-bounded waivers.
-- **Sub-Second Content-Addressed Caching & Bounded MCP:** Verifies **194,167 LOC** and **2,000 requirements** in **`0.37 s`** (`16.66 MiB` Peak RSS) on warm cache, and serves AI coding agents via a strictly read-only `stdio` MCP server with deterministic cursor pagination (`<= token_budget`).
+- **Sub-Second Content-Addressed Caching & Bounded MCP:** Verifies **194,167 LOC** and **2,000 requirements** in **`0.38 s`** (`16.64 MiB` Peak RSS) on warm cache, and serves AI coding agents via a strictly read-only `stdio` MCP server with deterministic cursor pagination (`<= token_budget`).
 
 ---
 
@@ -101,7 +101,7 @@ sequenceDiagram
     participant SPEC as spec.lock.json & Tracked Sources
 
     AGENT->>MCP: initialize (protocolVersion 2024-11-05)
-    MCP-->>AGENT: serverInfo { name: "assay", version: "1.4.0" }
+    MCP-->>AGENT: serverInfo { name: "assay", version: "1.6.0" }
 
     AGENT->>MCP: tools/call assay_get_contract(cursor=0, token_budget=500)
     MCP->>SPEC: Load active specs (FORBID & WONT_HAVE first, zero holdout)
@@ -229,20 +229,20 @@ Full 33-code catalog (`AS-E001`–`AS-E044`): **[docs/error-codes.md](docs/error
 
 ## Verified Scoreboard & Reproducible Benchmarks
 
-All claims below are verified by our zero-dependency reproducible harness (**[`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py)**) against the installed `v1.4.0` binary on Linux `x86_64` (Intel Core i5-6500, 4 cores, 15 GiB RAM). Full methodology, hardware provenance, and raw JSON output live in **[`BENCHMARKS.md`](BENCHMARKS.md)** and **[`benchmarks/results-v1.4.0.json`](benchmarks/results-v1.4.0.json)** — re-run locally in ~7.5 seconds with `python3 benchmarks/run_benchmarks.py`.
+All claims below are verified by our zero-dependency reproducible harness (**[`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py)**) against the installed `v1.6.0` binary on Linux `x86_64` (Intel Core i5-6500, 4 cores, 15 GiB RAM). Full methodology, hardware provenance, and raw JSON output live in **[`BENCHMARKS.md`](BENCHMARKS.md)** and **[`benchmarks/results-v1.6.0.json`](benchmarks/results-v1.6.0.json)** — re-run locally in ~8 seconds with `python3 benchmarks/run_benchmarks.py`.
 
-| Suite / Verification Gate | Scale / Workload | Measured Result (`v1.4.0`) | Peak RSS | Verdict |
+| Suite / Verification Gate | Scale / Workload | Measured Result (`v1.6.0`) | Peak RSS | Verdict |
 | :--- | :--- | :--- | :---: | :---: |
-| **1. Binary & Zero-Network** | Linux `x86_64` · `audit-artifact` + DO-330 `self-test` | **`8.71 MiB`** (`0` HTTP/TLS libs) · `self-test` **`0.0051 s`** (`4/4`) | — | **PASS** |
-| **2. Mega-Scale `assay lock`** | 2,000 reqs (TOML + বাংলা MD + YAML) | **`0.0814 s`** · byte-identical RFC-8785 Merkle lock | **`14.57 MiB`** | **PASS** |
-| **3. Mega-Scale `assay check --strict`** | 1,001 files · **194,167 LOC** · 524 KB min.js | Cold **`3.7001 s`** · Warm **`0.3688 s`** (**`10.03×`**) · RO cache `exit 0` | **`16.66 MiB`** | **PASS** |
-| **4. Mega-Scale AST `assay trace`** | 6 langs · 4,000 markers · **40,000 decoys** | **`0.3173 s`** · `4,000` real · **`0`** string-literal hits | **`18.14 MiB`** | **PASS** |
-| **5. 8× Concurrent `assay lock`** | 8 simultaneous writers on 2,000 reqs | 7× `exit 0`, 1× `exit 5` contention · **`0`** corruption | — | **PASS** |
+| **1. Binary & Zero-Network** | Linux `x86_64` · `audit-artifact` + DO-330 `self-test` | **`8.71 MiB`** (`0` HTTP/TLS libs) · `self-test` **`0.0060 s`** (`4/4`) | — | **PASS** |
+| **2. Mega-Scale `assay lock`** | 2,000 reqs (TOML + বাংলা MD + YAML) | **`0.0951 s`** · byte-identical RFC-8785 Merkle lock | **`14.78 MiB`** | **PASS** |
+| **3. Mega-Scale `assay check --strict`** | 1,001 files · **194,167 LOC** · 524 KB min.js | Cold **`4.1186 s`** · Warm **`0.3803 s`** (**`10.83×`**) · RO cache `exit 0` | **`16.64 MiB`** | **PASS** |
+| **4. Mega-Scale AST `assay trace`** | 6 langs · 4,000 markers · **40,000 decoys** | **`0.3229 s`** · `4,000` real · **`0`** string-literal hits | **`18.68 MiB`** | **PASS** |
+| **5. 8× Concurrent `assay lock`** | 8 simultaneous writers on 2,000 reqs | 8× `exit 0` · **`0`** corruption · Merkle intact | — | **PASS** |
 | **6. Security & Tamper Guards** | Symlink escape · Dup ID · Shell gate · 1B bundle tamper | `AS-E040` `exit 1` (sibling traced) · `AS-E002` `exit 3` · `AS-E042` `exit 4` · Tamper `exit 1` | — | **PASS** |
 | **7. Hostile Renderers (4 Formats)** | 300+ XSS/pipe/emoji/secret findings | JSON, SARIF 2.1.0, CSP HTML, Markdown · `stderr = 0 B` · **`0` leaks** | — | **PASS** |
-| **8. Live Read-Only MCP (`stdio`)** | 194,167 LOC · `token_budget = 500` | `trace` **`284–288 ms/page`** (`490` tok) · `check` **`357.8 ms`** (`PASS`) | — | **PASS** |
+| **8. Live Read-Only MCP (`stdio`)** | 194,167 LOC · `token_budget = 500` | `trace` **`285–289 ms/page`** (`490` tok) · `check` **`360.2 ms`** (`PASS`) | — | **PASS** |
 
-**Reproducible Harness Score:** **`6/6` Suites Passed** (`7.46 s` total) · **`75/75`** workspace tests · **`5/5`** CI · **`7/7`** Release green. See **[`BENCHMARKS.md`](BENCHMARKS.md)** for full details.
+**Reproducible Harness Score:** **`6/6` Suites Passed** (`8.06 s` total) · **`75/75`** workspace tests · **`5/5`** CI · **`7/7`** Release green. See **[`BENCHMARKS.md`](BENCHMARKS.md)** for full details.
 
 ---
 
@@ -253,14 +253,14 @@ For `.deb`, `.rpm`, Arch `PKGBUILD`, Windows `.zip`, air-gapped audits, and AI h
 ### 1. One-Command Install (Linux & macOS — `SHA256SUMS` Verified)
 
 ```bash
-curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.4.0/install.sh | sh
+curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.6.0/install.sh | sh
 ```
 
 ### 2. Multi-Arch Read-Only Container (GHCR)
 
 ```bash
 docker run --rm --read-only -v "$PWD:/workspace:ro" \
-  ghcr.io/qira-dev/assay:v1.4.0 check --strict
+  ghcr.io/qira-dev/assay:v1.6.0 check --strict
 ```
 
 ### 3. First 60 Seconds in Any Repository
@@ -338,8 +338,8 @@ assay/
 ├── BENCHMARKS.md                      # Reproducible 6-suite verification scoreboard & SLO evidence
 ├── benchmarks/
 │   ├── run_benchmarks.py              # Zero-dependency reproducible verification & benchmark harness
-│   └── results-v1.4.0.json            # Raw machine-readable benchmark output (v1.4.0)
-├── CHANGELOG.md                       # Release history (v1.0.0 -> v1.2.0 -> v1.4.0)
+│   └── results-v1.6.0.json            # Raw machine-readable benchmark output (v1.6.0)
+├── CHANGELOG.md                       # Release history (v1.0.0 -> v1.2.0 -> v1.4.0 -> v1.6.0)
 ├── CONTRIBUTING.md / SECURITY.md      # Contribution invariants & security disclosure policy
 ├── assets/                            # Adaptive dark/light SVG wordmarks
 ├── docs/

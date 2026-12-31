@@ -9,7 +9,7 @@ repository.workspace = true
 description = "tree-sitter AST tracer, content-addressed cache, stale detection, and architecture rules for assay."
 
 [dependencies]
-assay-core = { version = "1.4.0", path = "../assay-core" }
+assay-core = { version = "1.6.0", path = "../assay-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

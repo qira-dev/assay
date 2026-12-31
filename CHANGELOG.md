@@ -2,6 +2,13 @@
 
 All notable changes to `assay` are documented in this file.
 
+## [1.6.0] - 2027-01-01
+
+### Added
+- **Council-verified Agent Plugin Bundle**: Shipped `.claude-plugin/plugin.json`, `.mcp.json`, concise 39-line `skills/assay/SKILL.md`, portable zero-`jq` Python 3 hooks (`hooks/pretooluse_guard.py` anti-tamper guard + `hooks/stop_check.py` fail-closed Stop gate with `stop_hook_active` loop guard and automatic no-op outside `assay.toml` repositories), and 4 namespaced workflow commands (`/assay:contract`, `/assay:check`, `/assay:trace`, `/assay:diff`).
+- **Reproducible 6-Suite Verification Harness & Scoreboard**: Added `benchmarks/run_benchmarks.py`, `benchmarks/results-v1.6.0.json`, and `BENCHMARKS.md` so any user can verify binary hygiene, 2,000-requirement / 194k-LOC performance, 8× lock concurrency, security guards, hostile renderers, and live read-only MCP latency locally in under 10 seconds.
+- **Flagship Documentation & Branding**: Added `INSTALL.md`, adaptive dark/light SVG wordmarks (`assets/wordmark-dark.svg`, `assets/wordmark-light.svg`), 3 Mermaid architecture diagrams, and 5 GitHub-MathJax-verified mathematical formulations in `README.md`.
+
 ## [1.4.0] - 2027-01-01
 
 ### Fixed

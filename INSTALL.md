@@ -9,14 +9,14 @@
 Downloads the official release archive and verifies its digest against `SHA256SUMS` before installing to `~/.local/bin/assay`:
 
 ```bash
-curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.4.0/install.sh | sh
+curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.6.0/install.sh | sh
 ```
 
 Install to a custom directory or pin a specific release:
 
 ```bash
-ASSAY_INSTALL_DIR=/usr/local/bin ASSAY_VERSION=v1.4.0 \
-  curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.4.0/install.sh | sh
+ASSAY_INSTALL_DIR=/usr/local/bin ASSAY_VERSION=v1.6.0 \
+  curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.6.0/install.sh | sh
 ```
 
 ---
@@ -27,46 +27,46 @@ Published to GitHub Container Registry for both `linux/amd64` and `linux/arm64`.
 
 ```bash
 docker run --rm --read-only -v "$PWD:/workspace:ro" \
-  ghcr.io/qira-dev/assay:v1.4.0 check --strict
+  ghcr.io/qira-dev/assay:v1.6.0 check --strict
 ```
 
 Run the built-in DO-330 self-qualification inside the container:
 
 ```bash
-docker run --rm --read-only ghcr.io/qira-dev/assay:v1.4.0 self-test
+docker run --rm --read-only ghcr.io/qira-dev/assay:v1.6.0 self-test
 ```
 
 ---
 
 ## 3. Native OS Packages
 
-All release archives, packages, `SHA256SUMS`, and CycloneDX SBOM (`sbom.cdx.json`) are published on [GitHub Releases (`v1.4.0`)](https://github.com/qira-dev/assay/releases/tag/v1.4.0).
+All release archives, packages, `SHA256SUMS`, and CycloneDX SBOM (`sbom.cdx.json`) are published on [GitHub Releases (`v1.6.0`)](https://github.com/qira-dev/assay/releases/tag/v1.6.0).
 
 ### Debian / Ubuntu (`.deb`)
 
 ```bash
-curl -fsSLO https://github.com/qira-dev/assay/releases/download/v1.4.0/assay_1.4.0_amd64.deb
-sudo dpkg -i assay_1.4.0_amd64.deb
+curl -fsSLO https://github.com/qira-dev/assay/releases/download/v1.6.0/assay_1.6.0_amd64.deb
+sudo dpkg -i assay_1.6.0_amd64.deb
 ```
 
 ### Fedora / RHEL / Rocky (`.rpm`)
 
 ```bash
-curl -fsSLO https://github.com/qira-dev/assay/releases/download/v1.4.0/assay-1.4.0-1.x86_64.rpm
-sudo rpm -Uvh assay-1.4.0-1.x86_64.rpm
+curl -fsSLO https://github.com/qira-dev/assay/releases/download/v1.6.0/assay-1.6.0-1.x86_64.rpm
+sudo rpm -Uvh assay-1.6.0-1.x86_64.rpm
 ```
 
 ### Arch Linux (`PKGBUILD`)
 
 ```bash
-curl -fsSLO https://github.com/qira-dev/assay/releases/download/v1.4.0/PKGBUILD
+curl -fsSLO https://github.com/qira-dev/assay/releases/download/v1.6.0/PKGBUILD
 makepkg -si
 ```
 
 ### Windows (`x86_64-pc-windows-msvc` `.zip`)
 
 ```powershell
-Invoke-WebRequest -Uri "https://github.com/qira-dev/assay/releases/download/v1.4.0/assay-v1.4.0-x86_64-pc-windows-msvc.zip" -OutFile "assay.zip"
+Invoke-WebRequest -Uri "https://github.com/qira-dev/assay/releases/download/v1.6.0/assay-v1.6.0-x86_64-pc-windows-msvc.zip" -OutFile "assay.zip"
 Expand-Archive -Path "assay.zip" -DestinationPath "$env:LOCALAPPDATA\assay" -Force
 # Add $env:LOCALAPPDATA\assay to your User PATH, then verify:
 assay --version
@@ -147,7 +147,7 @@ args = ["mcp", "--root", ".", "--token-budget", "1500"]
 ```yaml
 - name: Verify specifications and AST trace coverage
   run: |
-    curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.4.0/install.sh | sh
+    curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.6.0/install.sh | sh
     export PATH="$HOME/.local/bin:$PATH"
     assay check --strict --format sarif --output assay.sarif
 ```

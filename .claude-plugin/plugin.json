@@ -1,6 +1,6 @@
 {
   "name": "assay",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "description": "Zero-network spec-to-code verification plugin: read-only MCP server, anti-tamper PreToolUse guard, fail-closed Stop gate, concise SKILL.md, and 4 workflow commands.",
   "author": {
     "name": "qira-dev",
