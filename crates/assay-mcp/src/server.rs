@@ -15,7 +15,9 @@ use assay_lock::{compile_lock, diff_locks, parse_lock_bytes, verify_lock_integri
 use assay_spec::{
     merge_chunks, parse_markdown_bytes, parse_toml_bytes, parse_yaml_bytes, MergedSpec,
 };
-use assay_trace::{check_trace_coverage_and_staleness, trace_files, TraceOptions};
+use assay_trace::{
+    check_trace_coverage_and_staleness, trace_files_resilient, TraceCache, TraceOptions,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
@@ -490,15 +492,17 @@ fn tool_check(config: &McpConfig) -> Value {
 
     if let Ok(guard) = RepoPathGuard::new(&config.root, cfg.project.max_file_bytes) {
         let src_files = collect_source_files(&config.root);
-        if let Ok(trace_results) = trace_files(&guard, &src_files, &TraceOptions::default(), None) {
-            let markers: Vec<_> = trace_results.into_iter().flat_map(|r| r.markers).collect();
-            let reqs: Vec<_> = merged.requirements.values().cloned().collect();
-            findings.extend(check_trace_coverage_and_staleness(
-                &reqs,
-                &tombstones,
-                &markers,
-            ));
-        }
+        let cache = TraceCache::for_repo(&config.root);
+        let batch =
+            trace_files_resilient(&guard, &src_files, &TraceOptions::default(), Some(&cache));
+        findings.extend(batch.findings);
+        let markers: Vec<_> = batch.results.into_iter().flat_map(|r| r.markers).collect();
+        let reqs: Vec<_> = merged.requirements.values().cloned().collect();
+        findings.extend(check_trace_coverage_and_staleness(
+            &reqs,
+            &tombstones,
+            &markers,
+        ));
     }
 
     let verdict = if findings.iter().any(|f| {
@@ -545,8 +549,9 @@ fn tool_trace(config: &McpConfig, args: &Value) -> Value {
         return json!({ "error": "failed to initialize repository path guard" });
     };
     let src_files = collect_source_files(&config.root);
-    let results =
-        trace_files(&guard, &src_files, &TraceOptions::default(), None).unwrap_or_default();
+    let cache = TraceCache::for_repo(&config.root);
+    let batch = trace_files_resilient(&guard, &src_files, &TraceOptions::default(), Some(&cache));
+    let results = batch.results;
 
     let mut markers = Vec::new();
     for file_res in results {

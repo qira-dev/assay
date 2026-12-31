@@ -18,8 +18,9 @@ pub use arch::{check_arch_rules, ArchLayerRule};
 pub use cache::{CacheWriteOutcome, TraceCache};
 pub use doc_verify::check_doc_links_and_snippets;
 pub use extract::{
-    extract_from_source, is_likely_minified, safe_slice, trace_files, ExtractedImport,
-    FileTraceResult, LanguageKind, MarkerKind, PublicSymbol, TraceError, TraceMarker, TraceOptions,
+    extract_from_source, is_likely_minified, safe_slice, trace_files, trace_files_resilient,
+    ExtractedImport, FileTraceResult, LanguageKind, MarkerKind, PublicSymbol, TraceBatch,
+    TraceError, TraceMarker, TraceOptions,
 };
 pub use stale::check_trace_coverage_and_staleness;
 pub use surface::check_untagged_public_surface;

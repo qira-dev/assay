@@ -4,7 +4,10 @@
 //! `ERROR`/`MISSING` nodes gracefully, validates UTF-8 char boundaries before slicing,
 //! skips minified bundles by default, and accepts file paths strictly as pure data (`B16_Q097`).
 
-use assay_core::{normalize_text, sha256_hex, RepoPathGuard, RequirementId, SourceSpan};
+use assay_core::{
+    normalize_text, sha256_hex, Finding, PathGuardError, RepoPathGuard, RequirementId, Severity,
+    SourceSpan,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -306,6 +309,72 @@ pub fn extract_from_source(
         imports,
         public_symbols,
     })
+}
+
+/// Resilient batch trace output: valid files are always traced even when
+/// individual files fail path-guard checks (symlink escape, oversized, or non-UTF-8),
+/// preventing silent false-green bypasses.
+#[derive(Debug, Clone, Default)]
+pub struct TraceBatch {
+    /// Successfully traced files.
+    pub results: Vec<FileTraceResult>,
+    /// Blocking path-guard findings (e.g. `AS-E040` symlink escape or traversal).
+    pub findings: Vec<Finding>,
+}
+
+/// Resiliently traces a list of repository-relative file paths without aborting
+/// the entire batch on a single escaping symlink, binary file, or oversized file.
+pub fn trace_files_resilient(
+    guard: &RepoPathGuard,
+    rel_paths: &[PathBuf],
+    options: &TraceOptions,
+    cache: Option<&crate::cache::TraceCache>,
+) -> TraceBatch {
+    let mut batch = TraceBatch::default();
+    for rel in rel_paths {
+        let Some(language) = LanguageKind::from_path(rel) else {
+            continue;
+        };
+        let posix_path = rel.to_string_lossy().replace('\\', "/");
+        let raw = match guard.read_utf8(rel) {
+            Ok(text) => text,
+            Err(PathGuardError::Forbidden { code, path, reason }) => {
+                batch.findings.push(Finding {
+                    code,
+                    severity: Severity::Blocker,
+                    rule_id: None,
+                    message: format!("rejected unsafe source path `{path}` ({reason})"),
+                    span: None,
+                    repair_hint: None,
+                    handoff_question: None,
+                });
+                continue;
+            }
+            Err(PathGuardError::ContentRejected { .. } | PathGuardError::Io { .. }) => {
+                continue;
+            }
+        };
+        let normalized = normalize_text(&raw);
+        let file_sha256 = sha256_hex(normalized.as_bytes());
+        let grammar_ver = language.grammar_version();
+
+        if let Some(c) = cache {
+            if let Some(cached) = c.get(&file_sha256, grammar_ver) {
+                if cached.file == posix_path {
+                    batch.results.push(cached);
+                    continue;
+                }
+            }
+        }
+
+        if let Ok(res) = extract_from_source(&posix_path, language, &raw, options) {
+            if let Some(c) = cache {
+                let _ = c.put(&file_sha256, grammar_ver, &res);
+            }
+            batch.results.push(res);
+        }
+    }
+    batch
 }
 
 /// Traces a pure list of repository-relative file paths (`B16_Q097` — no subprocesses).

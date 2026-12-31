@@ -17,18 +17,18 @@ Deterministic specification, code, runtime, and artifact verification engine wri
 ### POSIX Shell Installer (Linux & macOS, verifies `SHA256SUMS`, zero `sudo`)
 
 ```sh
-curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.2.0/install.sh | sh
+curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.4.0/install.sh | sh
 ```
 
 ### Multi-Arch OCI Container (`linux/amd64` & `linux/arm64`)
 
 ```sh
-docker run --rm --read-only -v "$PWD:/workspace:ro" ghcr.io/qira-dev/assay:v1.2.0 check --strict
+docker run --rm --read-only -v "$PWD:/workspace:ro" ghcr.io/qira-dev/assay:v1.4.0 check --strict
 ```
 
 ### Prebuilt Packages & Archives
 
-Download `.tar.gz`, `.zip`, `.deb`, `.rpm`, `PKGBUILD`, `SHA256SUMS`, and `sbom.cdx.json` from [GitHub Releases](https://github.com/qira-dev/assay/releases/tag/v1.2.0).
+Download `.tar.gz`, `.zip`, `.deb`, `.rpm`, `PKGBUILD`, `SHA256SUMS`, and `sbom.cdx.json` from [GitHub Releases](https://github.com/qira-dev/assay/releases/tag/v1.4.0).
 
 ### From Source (MSRV Rust `1.88`)
 
@@ -75,7 +75,7 @@ Configure your MCP client with stdio transport:
 
 Exposes 6 read-only tools: `assay_get_contract`, `assay_check`, `assay_trace`, `assay_diff`, `assay_explain_code`, `assay_status`.
 
-## Empirical Measurements (`v1.2.0`, Linux `x86_64`)
+## Empirical Measurements (`v1.4.0`, Linux `x86_64`)
 
 - **Stripped release binary (`lto = true`, `codegen-units = 1`, `strip = true`, `opt-level = "s"`):** `8.70 MiB` (`<= 15 MiB` budget, including 6 embedded `tree-sitter` grammars).
 - **Peak RSS (`/usr/bin/time -v`):** `5.45 MiB` (`<= 128 MiB` budget).

@@ -71,7 +71,7 @@ jobs:
         if: matrix.archive_ext == 'tar.gz'
         shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME:-v1.2.0}"
+          TAG="${GITHUB_REF_NAME:-v1.4.0}"
           mkdir -p dist_stage release_assets
           cp "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" dist_stage/
           cp LICENSE-MIT LICENSE-APACHE README.md CHANGELOG.md dist_stage/
@@ -88,7 +88,7 @@ jobs:
         if: matrix.archive_ext == 'zip'
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "v1.2.0" }
+          $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "v1.4.0" }
           New-Item -ItemType Directory -Force -Path dist_stage, release_assets | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" dist_stage/
           Copy-Item LICENSE-MIT, LICENSE-APACHE, README.md, CHANGELOG.md dist_stage/
@@ -97,7 +97,7 @@ jobs:
         if: matrix.pkg_linux == true
         shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME:-v1.2.0}"
+          TAG="${GITHUB_REF_NAME:-v1.4.0}"
           VER="${TAG#v}"
           # Build .deb
           mkdir -p deb_pkg/DEBIAN deb_pkg/usr/bin deb_pkg/usr/share/doc/assay
@@ -180,7 +180,7 @@ jobs:
                   "component": {
                       "type": "application",
                       "name": "assay",
-                      "version": os.environ.get("GITHUB_REF_NAME", "v1.2.0").lstrip("v"),
+                      "version": os.environ.get("GITHUB_REF_NAME", "v1.4.0").lstrip("v"),
                   }
               },
               "components": components,

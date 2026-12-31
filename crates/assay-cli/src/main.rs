@@ -31,7 +31,9 @@ use assay_spec::{
     check_unit_parity, import_spec, lint_ears, merge_chunks, parse_markdown_bytes,
     parse_toml_bytes, parse_yaml_bytes, ImportFormat, MergedSpec,
 };
-use assay_trace::{check_trace_coverage_and_staleness, trace_files, TraceCache, TraceOptions};
+use assay_trace::{
+    check_trace_coverage_and_staleness, trace_files_resilient, TraceCache, TraceOptions,
+};
 use clap::{error::ErrorKind, Parser, Subcommand, ValueEnum};
 use std::collections::BTreeMap;
 use std::fs;
@@ -451,14 +453,14 @@ fn run_check_once(
     if let Ok(guard) = RepoPathGuard::new(root, cfg.project.max_file_bytes) {
         let cache = TraceCache::for_repo(root);
         let opts = TraceOptions::default();
-        if let Ok(trace_results) = trace_files(&guard, &targets, &opts, Some(&cache)) {
-            let markers: Vec<_> = trace_results.into_iter().flat_map(|r| r.markers).collect();
-            findings.extend(check_trace_coverage_and_staleness(
-                &reqs,
-                &tombstones,
-                &markers,
-            ));
-        }
+        let batch = trace_files_resilient(&guard, &targets, &opts, Some(&cache));
+        findings.extend(batch.findings);
+        let markers: Vec<_> = batch.results.into_iter().flat_map(|r| r.markers).collect();
+        findings.extend(check_trace_coverage_and_staleness(
+            &reqs,
+            &tombstones,
+            &markers,
+        ));
     }
 
     let mut proof = ProofSplit::default();
@@ -729,8 +731,9 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                 );
             };
             let cache = TraceCache::for_repo(&root);
-            let results = trace_files(&guard, &targets, &TraceOptions::default(), Some(&cache))
-                .unwrap_or_default();
+            let batch =
+                trace_files_resilient(&guard, &targets, &TraceOptions::default(), Some(&cache));
+            let results = batch.results;
             let marker_count: usize = results.iter().map(|r| r.markers.len()).sum();
             if json {
                 let payload = serde_json::json!({
@@ -1388,6 +1391,45 @@ mod tests {
         let file_json: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&out_file).unwrap()).unwrap();
         assert_eq!(file_json["exit_code"], 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_escape_emits_blocker_and_never_causes_false_green() {
+        let dir = unique_temp_dir("symlink_resilient");
+        let root = dir.to_str().unwrap();
+        let cancel = AtomicBool::new(false);
+        let (c_init, _) = run_with_args(["assay", "--root", root, "init"], &cancel);
+        assert_eq!(c_init, AssayExitCode::Pass);
+
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("src/good.rs"),
+            "// assay[impl CORE-001]\n// assay[verify CORE-001]\npub fn ok() {}\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", dir.join("src/escape.rs")).unwrap();
+
+        let (c_check, out_check, to_stdout) = run_with_args_stream(
+            ["assay", "--root", root, "check", "--format", "json"],
+            &cancel,
+        );
+        assert_eq!(c_check, AssayExitCode::Fail);
+        assert!(to_stdout);
+        let parsed: serde_json::Value = serde_json::from_str(&out_check).unwrap();
+        let findings = parsed["findings"].as_array().unwrap();
+        assert!(
+            findings.iter().any(|f| f["code"] == "AsE040"),
+            "expected AsE040 blocker for symlink escape: {out_check}"
+        );
+
+        let (c_trace, out_trace) =
+            run_with_args(["assay", "--root", root, "trace", "--json"], &cancel);
+        assert_eq!(c_trace, AssayExitCode::Pass);
+        let tr: serde_json::Value = serde_json::from_str(&out_trace).unwrap();
+        assert_eq!(tr["markers"], 2, "valid sibling file must still be traced");
 
         let _ = fs::remove_dir_all(&dir);
     }

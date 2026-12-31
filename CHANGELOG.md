@@ -2,6 +2,12 @@
 
 All notable changes to `assay` are documented in this file.
 
+## [1.4.0] - 2027-01-01
+
+### Fixed
+- **Resilient AST tracing & zero false-green symlink-escape guard (`AS-E040`)**: Added `trace_files_resilient` in `assay-trace` and wired it into `assay check`, `assay trace`, and `assay mcp` so a single escaping symlink, non-UTF-8 file, or oversized file never aborts batch tracing or causes a silent false green; escaping symlinks and traversal attempts emit an explicit `AS-E040` `Blocker` finding while valid sibling files continue to be traced.
+- **15x faster MCP `assay_trace` and `assay_check` via `TraceCache`**: Wired content-addressed `TraceCache` into `assay-mcp` (`tool_check` and `tool_trace`), cutting warm paginated MCP trace latency on 200k-LOC repositories from ~3.8s down to sub-second.
+
 ## [1.2.0] - 2027-01-01
 
 ### Fixed

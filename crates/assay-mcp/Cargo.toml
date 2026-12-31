@@ -9,10 +9,10 @@ repository.workspace = true
 description = "Read-only stdio JSON-RPC 2.0 MCP server for the assay verification engine."
 
 [dependencies]
-assay-core = { version = "1.2.0", path = "../assay-core" }
-assay-lock = { version = "1.2.0", path = "../assay-lock" }
-assay-spec = { version = "1.2.0", path = "../assay-spec" }
-assay-trace = { version = "1.2.0", path = "../assay-trace" }
+assay-core = { version = "1.4.0", path = "../assay-core" }
+assay-lock = { version = "1.4.0", path = "../assay-lock" }
+assay-spec = { version = "1.4.0", path = "../assay-spec" }
+assay-trace = { version = "1.4.0", path = "../assay-trace" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
