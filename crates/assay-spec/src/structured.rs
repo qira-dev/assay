@@ -176,11 +176,15 @@ fn toml_to_json(v: &toml::Value) -> Result<Value, String> {
 }
 
 enum YamlFrame {
-    Seq(Vec<Value>),
+    Seq {
+        items: Vec<Value>,
+        anchor_id: usize,
+    },
     Map {
         map: Map<String, Value>,
         pending_key: Option<String>,
         seen_keys: BTreeSet<String>,
+        anchor_id: usize,
     },
 }
 
@@ -229,11 +233,12 @@ impl SafeYamlLoader {
         }
         if let Some(top) = self.stack.last_mut() {
             match top {
-                YamlFrame::Seq(items) => items.push(val),
+                YamlFrame::Seq { items, .. } => items.push(val),
                 YamlFrame::Map {
                     map,
                     pending_key,
                     seen_keys,
+                    ..
                 } => {
                     if let Some(key) = pending_key.take() {
                         map.insert(key, val);
@@ -403,19 +408,17 @@ impl MarkedEventReceiver for SafeYamlLoader {
                     );
                     return;
                 }
-                if aid > 0 {
-                    // Reject recursive/self-referencing anchors early via anchor tracking on close.
-                    self.stack.push(YamlFrame::Seq(Vec::new()));
-                } else {
-                    self.stack.push(YamlFrame::Seq(Vec::new()));
-                }
+                self.stack.push(YamlFrame::Seq {
+                    items: Vec::new(),
+                    anchor_id: aid,
+                });
             }
             Event::SequenceEnd => {
-                if let Some(YamlFrame::Seq(items)) = self.stack.pop() {
-                    self.push_value(Value::Array(items), 0, marker);
+                if let Some(YamlFrame::Seq { items, anchor_id }) = self.stack.pop() {
+                    self.push_value(Value::Array(items), anchor_id, marker);
                 }
             }
-            Event::MappingStart(_aid, tag) => {
+            Event::MappingStart(aid, tag) => {
                 if let Some(t) = tag.as_ref() {
                     if !(t.handle == "!!" && t.suffix == "map") {
                         self.fail(
@@ -439,18 +442,22 @@ impl MarkedEventReceiver for SafeYamlLoader {
                     map: Map::new(),
                     pending_key: None,
                     seen_keys: BTreeSet::new(),
+                    anchor_id: aid,
                 });
             }
             Event::MappingEnd => {
                 if let Some(YamlFrame::Map {
-                    map, pending_key, ..
+                    map,
+                    pending_key,
+                    anchor_id,
+                    ..
                 }) = self.stack.pop()
                 {
                     if pending_key.is_some() {
                         self.fail("incomplete YAML mapping entry", marker);
                         return;
                     }
-                    self.push_value(Value::Object(map), 0, marker);
+                    self.push_value(Value::Object(map), anchor_id, marker);
                 }
             }
             Event::Nothing | Event::StreamStart | Event::StreamEnd | Event::DocumentEnd => {}

@@ -191,7 +191,34 @@ requirements:
                     g: &g [*f, *f, *f, *f]\n\
                     h: &h [*g, *g, *g, *g]\n";
         let res = parse_yaml_str(bomb, "bomb.yaml", "@sec");
-        assert!(res.findings.iter().any(|f| f.code == ErrorCode::AsE004));
+        assert!(res.findings.iter().any(|f| {
+            f.code == ErrorCode::AsE004
+                && (f.message.contains("node budget")
+                    || f.message.contains("alias expansion limit"))
+        }));
+
+        // Valid small anchor/alias on sequence and mapping works cleanly
+        let valid_anchor = r#"
+defaults: &def
+  timeout: "30s"
+gates: &g ["unit"]
+requirements:
+  - id: SEC-001
+    statement: The parser shall resolve bounded anchors.
+    values: *def
+    gate_ids: *g
+"#;
+        let res_ok = parse_yaml_str(valid_anchor, "ok_anchor.yaml", "@sec");
+        assert!(res_ok.findings.is_empty(), "{:?}", res_ok.findings);
+        assert_eq!(res_ok.requirements.len(), 1);
+        assert_eq!(res_ok.requirements[0].gate_ids, vec!["unit"]);
+        assert_eq!(
+            res_ok.requirements[0]
+                .values
+                .get("timeout")
+                .and_then(|v| v.as_str()),
+            Some("30s")
+        );
 
         // Excessive nesting depth (> 64)
         let deep = format!("{}leaf{}", "[".repeat(70), "]".repeat(70));

@@ -42,10 +42,18 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories licenses bans sources
-      - name: Zero outbound network crates check
+      - name: Zero outbound network crates & subprocess boundary check
         run: |
-          if cargo tree | grep -E "reqwest|hyper|rustls|native-tls"; then
+          if cargo tree | grep -E "reqwest|hyper|rustls|native-tls|ureq|isahc|curl|openssl|attohttpc|tungstenite"; then
             echo "ERROR: Forbidden network crate detected in core workspace"
+            exit 1
+          fi
+          if grep -rn "std::net" crates/*/src/; then
+            echo "ERROR: Forbidden std::net usage detected in first-party crates"
+            exit 1
+          fi
+          if grep -rn "std::process::Command" crates/*/src/ | grep -v "^crates/assay-gate/src/"; then
+            echo "ERROR: Forbidden std::process::Command outside assay-gate"
             exit 1
           fi
 
