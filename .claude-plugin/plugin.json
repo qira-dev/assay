@@ -1,0 +1,26 @@
+{
+  "name": "assay",
+  "version": "1.4.0",
+  "description": "Zero-network spec-to-code verification plugin: read-only MCP server, anti-tamper PreToolUse guard, fail-closed Stop gate, concise SKILL.md, and 4 workflow commands.",
+  "author": {
+    "name": "qira-dev",
+    "url": "https://github.com/qira-dev"
+  },
+  "homepage": "https://github.com/qira-dev/assay",
+  "repository": "https://github.com/qira-dev/assay",
+  "license": "MIT OR Apache-2.0",
+  "keywords": [
+    "verification",
+    "traceability",
+    "static-analysis",
+    "spec-driven-development",
+    "mcp",
+    "sarif"
+  ],
+  "commands": [
+    "./commands/contract.md",
+    "./commands/check.md",
+    "./commands/trace.md",
+    "./commands/diff.md"
+  ]
+}

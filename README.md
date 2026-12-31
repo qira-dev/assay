@@ -214,6 +214,17 @@ Full 33-code catalog (`AS-E001`–`AS-E044`): **[docs/error-codes.md](docs/error
 | `assay_explain_code` | Instant (`0.1 ms`) | Explain any stable error code (`AS-E001`..`AS-E044`) with its documentation anchor |
 | `assay_status` | Instant (`~12 ms`) | Return workspace config summary, lock status, requirement counts, and read-only policy state |
 
+### Agent Plugin Bundle (Claude Code / Cursor / Codex)
+
+`assay` ships a complete, council-audited agent plugin bundle at the repository root:
+
+- **Skill (`skills/assay/SKILL.md`):** 39-line high-precision protocol with exact tool order, anti-lie/anti-tamper invariants, and exit-code action table.
+- **Hooks (`hooks/hooks.json`):**
+  - `PreToolUse` (`hooks/pretooluse_guard.py`) — hard-blocks direct edits to `spec.lock.json`/`.specignore`, unauthorized `--allow-relax`, and `git commit --no-verify` (no-op outside `assay.toml` repos).
+  - `Stop` (`hooks/stop_check.py`) — fail-closed `assay check --strict` gate before the agent can claim completion, with `stop_hook_active` infinite-loop guard (no-op outside `assay.toml` repos).
+- **4 Namespaced Commands (`commands/`):** `/assay:contract`, `/assay:check`, `/assay:trace`, and `/assay:diff`.
+- **Manifests:** `.claude-plugin/plugin.json` and `.mcp.json` (load directly with `claude --plugin-dir /path/to/assay`).
+
 ---
 
 ## Verified Scoreboard & Reproducible Benchmarks
@@ -318,6 +329,11 @@ assay/
 ├── Cargo.toml                         # 9-crate workspace root (strict Clippy, release LTO + strip)
 ├── Cargo.lock                         # Locked dependency graph verified across 3-OS CI & Release
 ├── deny.toml                          # cargo-deny supply-chain license & crates.io policy
+├── .claude-plugin/plugin.json         # Agent plugin manifest (MCP + Skill + Hooks + 4 Commands)
+├── .mcp.json                          # Drop-in stdio MCP server registration (`assay mcp`)
+├── skills/assay/SKILL.md              # Concise anti-lie & anti-tamper agent verification skill
+├── hooks/                             # PreToolUse anti-tamper guard & fail-closed Stop gate
+├── commands/                          # 4 workflow commands (/assay:contract, check, trace, diff)
 ├── INSTALL.md                         # Full multi-platform installation, Docker & MCP host setup
 ├── BENCHMARKS.md                      # Reproducible 6-suite verification scoreboard & SLO evidence
 ├── benchmarks/

@@ -103,7 +103,19 @@ assay audit-artifact "$(command -v assay)" \
 
 ---
 
-## 6. AI Coding Host MCP Configuration (`assay mcp`)
+## 6. AI Coding Host MCP & Agent Plugin Setup
+
+### Drop-In Plugin Bundle (Claude Code — MCP + Skill + Hooks + 4 Commands)
+
+Load the full plugin bundle directly from a local clone (includes `.mcp.json`, `skills/assay/SKILL.md`, anti-tamper `PreToolUse` + fail-closed `Stop` hooks, and `/assay:contract`, `/assay:check`, `/assay:trace`, `/assay:diff`):
+
+```bash
+claude --plugin-dir /path/to/assay
+```
+
+All hooks are **no-op (`exit 0`)** in repositories without `assay.toml`, fail-closed when `assay.toml` is present, and enforce `stop_hook_active` loop protection.
+
+### Standalone MCP Registration (`assay mcp`)
 
 `assay mcp` runs strictly **read-only** over `stdio` JSON-RPC 2.0 with cursor-paginated token budgets (`--token-budget`, default `2000`).
 
