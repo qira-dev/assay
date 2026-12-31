@@ -1,6 +1,6 @@
 # Maintainer: qira-dev <https://github.com/qira-dev/assay>
 pkgname=assay
-pkgver=1.0.0
+pkgver=1.2.0
 pkgrel=1
 pkgdesc="Deterministic spec, code, runtime, and artifact verification engine written in pure Rust"
 arch=('x86_64' 'aarch64')

@@ -382,7 +382,7 @@ fn run_check_once(
     format: OutputFormat,
     output_path: Option<&Path>,
     use_color: bool,
-) -> (AssayExitCode, String) {
+) -> (AssayExitCode, String, bool) {
     let cfg = load_config_for_root(root);
     let (merged, _spec_count) = match load_specs(root, &cfg) {
         Ok(v) => v,
@@ -390,9 +390,16 @@ fn run_check_once(
             return (
                 AssayExitCode::SpecError,
                 "error [AS-E004]: zero spec files found under specs/\n".to_owned(),
+                false,
             );
         }
-        Err(code) => return (code, "error: failed to load specifications\n".to_owned()),
+        Err(code) => {
+            return (
+                code,
+                "error: failed to load specifications\n".to_owned(),
+                false,
+            )
+        }
     };
 
     let mut findings: Vec<Finding> = merged.findings;
@@ -429,6 +436,7 @@ fn run_check_once(
                 return (
                     AssayExitCode::SpecError,
                     format!("error [AS-E012]: failed to parse lock file: {e}\n"),
+                    false,
                 );
             }
         }
@@ -437,7 +445,7 @@ fn run_check_once(
     // Trace via assay-gate::git -> assay-trace (pure data handoff)
     let targets = match resolve_trace_targets(root, staged, base) {
         Ok(t) => t,
-        Err((code, msg)) => return (code, msg),
+        Err((code, msg)) => return (code, msg, false),
     };
 
     if let Ok(guard) = RepoPathGuard::new(root, cfg.project.max_file_bytes) {
@@ -513,21 +521,31 @@ fn run_check_once(
             return (
                 AssayExitCode::Internal,
                 format!("error: failed to write report to {}: {e}\n", path.display()),
+                false,
             );
         }
+        return (verdict.to_exit_code(), String::new(), true);
     }
 
-    (verdict.to_exit_code(), rendered)
+    (verdict.to_exit_code(), rendered, true)
 }
 
-fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
+fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
     let root = resolve_root(cli.root.as_deref());
     let use_color = live_use_color(cli.color);
 
     match cli.command {
         Commands::Init { dry_run, force } => match init::run_init(&root, dry_run, force) {
-            Ok(outcome) => (outcome.exit_code, outcome.output),
-            Err(e) => (AssayExitCode::Internal, format!("init failed: {e}\n")),
+            Ok(outcome) => (
+                outcome.exit_code,
+                outcome.output,
+                outcome.exit_code == AssayExitCode::Pass,
+            ),
+            Err(e) => (
+                AssayExitCode::Internal,
+                format!("init failed: {e}\n"),
+                false,
+            ),
         },
         Commands::Lock { migrate } => {
             let cfg = load_config_for_root(&root);
@@ -535,7 +553,11 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
             if migrate && lock_path.is_file() {
                 if let Ok(raw) = fs::read_to_string(&lock_path) {
                     if let Err(e) = migrate_lock_str(&raw) {
-                        return (AssayExitCode::SpecError, format!("migrate failed: {e}\n"));
+                        return (
+                            AssayExitCode::SpecError,
+                            format!("migrate failed: {e}\n"),
+                            false,
+                        );
                     }
                 }
             }
@@ -545,9 +567,34 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     return (
                         code,
                         "error [AS-E004]: zero spec files found under specs/\n".to_owned(),
+                        false,
                     )
                 }
             };
+            let spec_errors: Vec<&Finding> = merged
+                .findings
+                .iter()
+                .filter(|f| {
+                    matches!(
+                        f.code,
+                        ErrorCode::AsE001
+                            | ErrorCode::AsE002
+                            | ErrorCode::AsE003
+                            | ErrorCode::AsE004
+                    ) || f.severity == Severity::Blocker
+                })
+                .collect();
+            if !spec_errors.is_empty() {
+                let mut msg = String::new();
+                for f in spec_errors {
+                    msg.push_str(&format!(
+                        "error [{}]: {}\n",
+                        f.code.as_str(),
+                        redact_secrets(&f.message).0
+                    ));
+                }
+                return (AssayExitCode::SpecError, msg, false);
+            }
             let existing_tombstones = if lock_path.is_file() {
                 fs::read(&lock_path)
                     .ok()
@@ -565,6 +612,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                 return (
                     AssayExitCode::Fail,
                     format!("error [AS-E011]: {}\n", reuse[0].message),
+                    false,
                 );
             }
             let lock = match compile_lock(LockInputs {
@@ -581,6 +629,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     return (
                         AssayExitCode::SpecError,
                         format!("lock compile failed: {e}\n"),
+                        false,
                     )
                 }
             };
@@ -590,15 +639,20 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     return (
                         AssayExitCode::Internal,
                         format!("lock serialize failed: {e}\n"),
+                        false,
                     )
                 }
             };
             let _guard = match AdvisoryLockGuard::acquire(&lock_path) {
                 Ok(g) => g,
-                Err(e) => return (AssayExitCode::Internal, format!("lock busy: {e}\n")),
+                Err(e) => return (AssayExitCode::Internal, format!("lock busy: {e}\n"), false),
             };
             if let Err(e) = write_atomic(&lock_path, &bytes) {
-                return (AssayExitCode::Internal, format!("lock write failed: {e}\n"));
+                return (
+                    AssayExitCode::Internal,
+                    format!("lock write failed: {e}\n"),
+                    false,
+                );
             }
             (
                 AssayExitCode::Pass,
@@ -608,6 +662,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     cfg.spec.lock_file,
                     lock.merkle_root
                 ),
+                true,
             )
         }
         Commands::Check {
@@ -628,7 +683,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     None,
                     cancel,
                     |_| {
-                        let (_, text) = run_check_once(
+                        let (_, text, _) = run_check_once(
                             &root,
                             strict,
                             staged,
@@ -641,8 +696,12 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     },
                 );
                 match res {
-                    Ok(()) => (AssayExitCode::Pass, String::new()),
-                    Err(e) => (AssayExitCode::Internal, format!("watch error: {e}\n")),
+                    Ok(()) => (AssayExitCode::Pass, String::new(), true),
+                    Err(e) => (
+                        AssayExitCode::Internal,
+                        format!("watch error: {e}\n"),
+                        false,
+                    ),
                 }
             } else {
                 run_check_once(
@@ -660,12 +719,13 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
             let cfg = load_config_for_root(&root);
             let targets = match resolve_trace_targets(&root, staged, base) {
                 Ok(t) => t,
-                Err((code, msg)) => return (code, msg),
+                Err((code, msg)) => return (code, msg, false),
             };
             let Ok(guard) = RepoPathGuard::new(&root, cfg.project.max_file_bytes) else {
                 return (
                     AssayExitCode::Internal,
                     "error: failed to initialize path guard\n".to_owned(),
+                    false,
                 );
             };
             let cache = TraceCache::for_repo(&root);
@@ -679,7 +739,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     "files": results
                 });
                 let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
-                (AssayExitCode::Pass, format!("{text}\n"))
+                (AssayExitCode::Pass, format!("{text}\n"), true)
             } else {
                 (
                     AssayExitCode::Pass,
@@ -688,6 +748,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                         targets.len(),
                         marker_count
                     ),
+                    true,
                 )
             }
         }
@@ -701,12 +762,14 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                 return (
                     AssayExitCode::SpecError,
                     format!("error: lock file {} not found\n", cfg.spec.lock_file),
+                    false,
                 );
             };
             let Ok(base_lock) = parse_lock_bytes(&bytes) else {
                 return (
                     AssayExitCode::SpecError,
                     "error [AS-E012]: invalid spec.lock.json\n".to_owned(),
+                    false,
                 );
             };
             let (merged, _) = match load_specs(&root, &cfg) {
@@ -715,6 +778,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     return (
                         code,
                         "error [AS-E004]: zero spec files found under specs/\n".to_owned(),
+                        false,
                     )
                 }
             };
@@ -732,6 +796,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     return (
                         AssayExitCode::SpecError,
                         format!("diff compile failed: {e}\n"),
+                        false,
                     )
                 }
             };
@@ -745,7 +810,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
             for f in &findings {
                 out.push_str(&format!("  [{}] {}\n", f.code.as_str(), f.message));
             }
-            (exit_code, out)
+            (exit_code, out, true)
         }
         Commands::Gate {
             exe,
@@ -757,6 +822,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                 return (
                     AssayExitCode::UsageOrWaiver,
                     "refusing to execute gate without explicit --allow-exec\n".to_owned(),
+                    false,
                 );
             }
             let mut spec = GateSpec::new(exe, args);
@@ -775,9 +841,10 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                             "gate exited {:?} (success={})\n{}",
                             out.exit_code, out.success, out.stdout
                         ),
+                        out.success,
                     )
                 }
-                Err(e) => (AssayExitCode::Fail, format!("gate error: {e}\n")),
+                Err(e) => (AssayExitCode::Fail, format!("gate error: {e}\n"), false),
             }
         }
         Commands::MergeEvidence {
@@ -791,6 +858,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     return (
                         AssayExitCode::Internal,
                         format!("failed to open {}\n", path.display()),
+                        false,
                     );
                 };
                 match read_jsonl_stream(BufReader::new(file), DEFAULT_MAX_LINE_BYTES) {
@@ -799,6 +867,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                         return (
                             AssayExitCode::SpecError,
                             format!("invalid evidence {}: {e}\n", path.display()),
+                            false,
                         )
                     }
                 }
@@ -810,12 +879,14 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     return (
                         AssayExitCode::Internal,
                         format!("failed to serialize merged evidence: {e}\n"),
+                        false,
                     );
                 }
                 if let Err(e) = fs::write(&out_path, buf) {
                     return (
                         AssayExitCode::Internal,
                         format!("failed to write {}: {e}\n", out_path.display()),
+                        false,
                     );
                 }
             }
@@ -827,6 +898,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     merged.verdict,
                     merged.missing_oses
                 ),
+                true,
             )
         }
         Commands::ExportBundle { output } => {
@@ -844,6 +916,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                 return (
                     AssayExitCode::SpecError,
                     "no verifiable files (assay.toml / spec.lock.json / evidence.jsonl) found to bundle\n".to_owned(),
+                    false,
                 );
             }
             match export_offline_bundle(&entries, &output) {
@@ -854,8 +927,13 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                         entries.len(),
                         output.display()
                     ),
+                    true,
                 ),
-                Err(e) => (AssayExitCode::Internal, format!("export failed: {e}\n")),
+                Err(e) => (
+                    AssayExitCode::Internal,
+                    format!("export failed: {e}\n"),
+                    false,
+                ),
             }
         }
         Commands::VerifyBundle { bundle } => match verify_offline_bundle(&bundle) {
@@ -866,10 +944,12 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     bundle.display(),
                     rep.verified_files
                 ),
+                true,
             ),
             Err(e) => (
                 AssayExitCode::Fail,
                 format!("bundle verification failed: {e}\n"),
+                false,
             ),
         },
         Commands::Import { format, file } => match fs::read_to_string(&file) {
@@ -878,11 +958,12 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                 let rel = file.to_string_lossy().replace('\\', "/");
                 let reqs = import_spec(format.into(), &raw, &rel, &cfg.project.default_owner);
                 let json = serde_json::to_string_pretty(&reqs).unwrap_or_default();
-                (AssayExitCode::Pass, format!("{json}\n"))
+                (AssayExitCode::Pass, format!("{json}\n"), true)
             }
             Err(e) => (
                 AssayExitCode::Internal,
                 format!("failed to read {}: {e}\n", file.display()),
+                false,
             ),
         },
         Commands::Waiver { today } => {
@@ -892,12 +973,14 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                 return (
                     AssayExitCode::SpecError,
                     format!("lock file {} not found\n", cfg.spec.lock_file),
+                    false,
                 );
             };
             let Ok(lock) = parse_lock_bytes(&bytes) else {
                 return (
                     AssayExitCode::SpecError,
                     "invalid spec.lock.json\n".to_owned(),
+                    false,
                 );
             };
             let eval = evaluate_waivers(&lock.waivers, &[], &today);
@@ -910,6 +993,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     eval.has_expired_waiver,
                     eval.has_invalid_waiver
                 ),
+                true,
             )
         }
         Commands::AuditArtifact {
@@ -939,9 +1023,14 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                             rep.sha256,
                             rep.passed
                         ),
+                        true,
                     )
                 }
-                Err(e) => (AssayExitCode::Internal, format!("audit failed: {e}\n")),
+                Err(e) => (
+                    AssayExitCode::Internal,
+                    format!("audit failed: {e}\n"),
+                    false,
+                ),
             }
         }
         Commands::Mcp { token_budget } => {
@@ -950,8 +1039,8 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
             let stdin = io::stdin();
             let stdout = io::stdout();
             match serve_stdio(&mcp_cfg, stdin.lock(), stdout.lock()) {
-                Ok(()) => (AssayExitCode::Pass, String::new()),
-                Err(e) => (AssayExitCode::Internal, format!("mcp error: {e}\n")),
+                Ok(()) => (AssayExitCode::Pass, String::new(), true),
+                Err(e) => (AssayExitCode::Internal, format!("mcp error: {e}\n"), false),
             }
         }
         Commands::SelfTest => {
@@ -1016,11 +1105,13 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                         "assay self-test: PASS ({checks_passed}/{checks_passed} DO-330 checks, 0 false greens, {} error codes)\n",
                         ErrorCode::ALL.len()
                     ),
+                    true,
                 )
             } else {
                 (
                     AssayExitCode::Fail,
                     format!("assay self-test: FAIL ({})\n", checks_failed.join(", ")),
+                    true,
                 )
             }
         }
@@ -1041,13 +1132,14 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String) {
                     if lock_exists { "present" } else { "missing" },
                     git_sha
                 ),
+                true,
             )
         }
     }
 }
 
 /// Parses CLI arguments and executes, enforcing `clap` bad-arg exit code `4` (`B07_Q097`).
-fn run_with_args<I, T>(args: I, cancel: &AtomicBool) -> (AssayExitCode, String)
+fn run_with_args_stream<I, T>(args: I, cancel: &AtomicBool) -> (AssayExitCode, String, bool)
 where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
@@ -1059,12 +1151,22 @@ where
             let rendered = err.to_string();
             match kind {
                 ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
-                    (AssayExitCode::Pass, rendered)
+                    (AssayExitCode::Pass, rendered, true)
                 }
-                _ => (AssayExitCode::UsageOrWaiver, rendered),
+                _ => (AssayExitCode::UsageOrWaiver, rendered, false),
             }
         }
     }
+}
+
+#[cfg(test)]
+fn run_with_args<I, T>(args: I, cancel: &AtomicBool) -> (AssayExitCode, String)
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let (code, msg, _) = run_with_args_stream(args, cancel);
+    (code, msg)
 }
 
 fn main() -> ExitCode {
@@ -1074,9 +1176,9 @@ fn main() -> ExitCode {
         cancel_hook.store(true, std::sync::atomic::Ordering::SeqCst);
     });
 
-    let (code, message) = run_with_args(std::env::args_os(), &cancel);
+    let (code, message, to_stdout) = run_with_args_stream(std::env::args_os(), &cancel);
     if !message.is_empty() {
-        if code == AssayExitCode::Pass {
+        if to_stdout {
             match write_stdout_safe(io::stdout().lock(), &message) {
                 Ok(true) => {}
                 // BrokenPipe -> exit 0 silent (`B13_Q097`).
@@ -1210,6 +1312,82 @@ mod tests {
 
         let (c_st, _) = run_with_args(["assay", "self-test"], &cancel);
         assert_eq!(c_st, AssayExitCode::Pass);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lock_rejects_duplicate_requirement_id_with_ase002() {
+        let dir = unique_temp_dir("dup_lock");
+        let root = dir.to_str().unwrap();
+        let cancel = AtomicBool::new(false);
+        let (c_init, _) = run_with_args(["assay", "--root", root, "init"], &cancel);
+        assert_eq!(c_init, AssayExitCode::Pass);
+
+        fs::write(
+            dir.join("specs/a.toml"),
+            "[[requirements]]\nid = \"DUP-001\"\ntitle = \"First\"\nstatement = \"The system shall do X.\"\nkind = \"functional\"\nseverity = \"error\"\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("specs/b.toml"),
+            "[[requirements]]\nid = \"DUP-001\"\ntitle = \"Second\"\nstatement = \"The system shall do Y.\"\nkind = \"functional\"\nseverity = \"error\"\n",
+        )
+        .unwrap();
+
+        let (c_lock, out_lock, to_stdout) =
+            run_with_args_stream(["assay", "--root", root, "lock"], &cancel);
+        assert_eq!(c_lock, AssayExitCode::SpecError);
+        assert!(!to_stdout);
+        assert!(out_lock.contains("AS-E002"), "expected AS-E002: {out_lock}");
+        assert!(!dir.join("spec.lock.json").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_json_failure_routes_to_stdout_and_output_silences_stdout() {
+        let dir = unique_temp_dir("stdout_contract");
+        let root = dir.to_str().unwrap();
+        let cancel = AtomicBool::new(false);
+        let (c_init, _) = run_with_args(["assay", "--root", root, "init"], &cancel);
+        assert_eq!(c_init, AssayExitCode::Pass);
+
+        // Failing check (no trace markers for CORE-001) must still emit JSON to stdout
+        let (c_fail, out_fail, to_stdout) = run_with_args_stream(
+            ["assay", "--root", root, "check", "--format", "json"],
+            &cancel,
+        );
+        assert_eq!(c_fail, AssayExitCode::Fail);
+        assert!(
+            to_stdout,
+            "structured JSON report must route to stdout even on failure"
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&out_fail).unwrap();
+        assert_eq!(parsed["exit_code"], 1);
+
+        // With --output, file is written and stdout stays silent
+        let out_file = dir.join("report.json");
+        let (c_out, out_stdout, to_stdout_file) = run_with_args_stream(
+            [
+                "assay",
+                "--root",
+                root,
+                "check",
+                "--format",
+                "json",
+                "--output",
+                out_file.to_str().unwrap(),
+            ],
+            &cancel,
+        );
+        assert_eq!(c_out, AssayExitCode::Fail);
+        assert!(to_stdout_file);
+        assert!(out_stdout.is_empty(), "expected empty stdout with --output");
+        assert!(out_file.is_file());
+        let file_json: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&out_file).unwrap()).unwrap();
+        assert_eq!(file_json["exit_code"], 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

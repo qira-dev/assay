@@ -3,7 +3,7 @@
 set -eu
 
 REPO="qira-dev/assay"
-VERSION="${ASSAY_VERSION:-v1.0.0}"
+VERSION="${ASSAY_VERSION:-v1.2.0}"
 INSTALL_DIR="${ASSAY_INSTALL_DIR:-$HOME/.local/bin}"
 BASE_URL="${ASSAY_BASE_URL:-https://github.com/$REPO/releases/download/$VERSION}"
 

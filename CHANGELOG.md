@@ -2,6 +2,14 @@
 
 All notable changes to `assay` are documented in this file.
 
+## [1.2.0] - 2027-01-01
+
+### Fixed
+- **`assay lock` duplicate requirement ID guard (`AS-E002`)**: Reject duplicate requirement IDs and blocking spec errors during `assay lock` with exit code `3` (`SpecError`) instead of silently dropping duplicates.
+- **Structured CLI output stream contract**: Always emit `assay check` reports (`json`, `sarif`, `markdown`, `html`, `text`) to `stdout` regardless of pass/fail/inconclusive exit code so pipelines such as `assay check --format json | jq .` work reliably on failure.
+- **`assay check --output <FILE>` stdout hygiene**: Write the report to `<FILE>` without echoing a duplicate copy of the full report to `stdout`.
+- **MCP `assay_trace` token-budget pagination**: Honor `cursor` and `token_budget` (defaulting to `--token-budget`) in `assay_trace` via `paginate_by_token_budget` and return `total_markers`, `cursor`, `next_cursor`, and `estimated_tokens`.
+
 ## [1.0.0] - 2026-12-31
 
 ### Added

@@ -135,4 +135,34 @@ rationale = "Local-first tool."
         assert!(used1 > 0);
         assert_eq!(next1, Some(page1.len()));
     }
+
+    #[test]
+    fn mcp_trace_paginates_markers_by_token_budget() {
+        let dir = std::env::temp_dir().join(format!("assay_mcp_trace_pag_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let mut src = String::new();
+        for i in 0..40 {
+            src.push_str(&format!(
+                "// assay[impl REQ-{i:04}]\n// assay[verify REQ-{i:04}]\npub fn f_{i}() {{}}\n"
+            ));
+        }
+        std::fs::write(dir.join("src/lib.rs"), src).unwrap();
+
+        let mut cfg = McpConfig::read_only(&dir);
+        cfg.default_token_budget = 200;
+        let input = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"assay_trace","arguments":{"cursor":0,"token_budget":200}}}"#;
+        let mut out = Vec::new();
+        serve_stdio(&cfg, input.as_bytes(), &mut out).unwrap();
+        let resp: serde_json::Value =
+            serde_json::from_str(std::str::from_utf8(&out).unwrap().trim()).unwrap();
+        let payload: serde_json::Value =
+            serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(payload["total_markers"], 80);
+        assert!(payload["markers"].as_array().unwrap().len() < 80);
+        assert!(payload["next_cursor"].as_u64().is_some());
+        assert!(payload["estimated_tokens"].as_u64().unwrap() <= 200);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

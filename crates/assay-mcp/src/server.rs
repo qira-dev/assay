@@ -255,11 +255,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "assay_trace",
-            "description": "Return AST trace markers and coverage status across tracked source files.",
+            "description": "Return AST trace markers and coverage status across tracked source files, paginated by token budget.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "rule_id": { "type": "string" }
+                    "rule_id": { "type": "string" },
+                    "cursor": { "type": "integer", "minimum": 0 },
+                    "token_budget": { "type": "integer", "minimum": 64 }
                 }
             }
         },
@@ -529,6 +531,16 @@ fn tool_check(config: &McpConfig) -> Value {
 fn tool_trace(config: &McpConfig, args: &Value) -> Value {
     let cfg = load_config(&config.root);
     let filter_id = args.get("rule_id").and_then(Value::as_str);
+    let cursor = args
+        .get("cursor")
+        .and_then(Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+        .unwrap_or(0);
+    let budget = args
+        .get("token_budget")
+        .and_then(Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+        .unwrap_or(config.default_token_budget);
     let Ok(guard) = RepoPathGuard::new(&config.root, cfg.project.max_file_bytes) else {
         return json!({ "error": "failed to initialize repository path guard" });
     };
@@ -552,9 +564,16 @@ fn tool_trace(config: &McpConfig, args: &Value) -> Value {
         }
     }
 
+    let total_markers = markers.len();
+    let (page, next_cursor, estimated_tokens) = paginate_by_token_budget(&markers, budget, cursor);
+
     json!({
         "scanned_files": src_files.len(),
-        "markers": markers
+        "total_markers": total_markers,
+        "cursor": cursor,
+        "next_cursor": next_cursor,
+        "estimated_tokens": estimated_tokens,
+        "markers": page
     })
 }
 
