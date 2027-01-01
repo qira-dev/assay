@@ -1,13 +1,13 @@
 {
-  "description": "Deterministic anti-tamper PreToolUse guard and fail-closed Stop verification gate for assay-governed repositories (no-op when assay.toml is absent).",
+  "description": "Deterministic pure-Rust anti-tamper PreToolUse guard and fail-closed Stop verification gate for assay-governed repositories (no-op when assay.toml is absent).",
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|Bash",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/pretooluse_guard.py\"",
+            "command": "assay hook pretooluse",
             "timeout": 10
           }
         ]
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/stop_check.py\"",
+            "command": "assay hook stop",
             "timeout": 30
           }
         ]

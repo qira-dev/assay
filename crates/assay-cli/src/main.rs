@@ -3,6 +3,7 @@
 
 //! CLI entry point for `assay` — all 15 subcommands (`BLUEPRINT.md §7.1`).
 
+mod hook;
 mod init;
 mod ux;
 mod watch;
@@ -48,7 +49,7 @@ use ux::{live_use_color, write_stdout_safe, ColorChoice};
 
 /// Output report format for `assay check`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum OutputFormat {
+pub(crate) enum OutputFormat {
     Text,
     Json,
     Sarif,
@@ -240,6 +241,20 @@ enum Commands {
     SelfTest,
     /// Inspect workspace health, config, lock integrity, and read-only mount status.
     Doctor,
+    /// Native agent hook handlers (PreToolUse anti-tamper guard and fail-closed Stop gate).
+    Hook {
+        /// Hook lifecycle event to handle on stdin/stdout.
+        #[command(subcommand)]
+        action: HookCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum HookCommand {
+    /// Anti-tamper PreToolUse guard (blocks direct edits/shell mutations of lockfile & .specignore, --allow-relax, git commit -n/--no-verify).
+    Pretooluse,
+    /// Fail-closed Stop verification gate (runs `assay check --strict` in-process).
+    Stop,
 }
 
 fn resolve_root(explicit: Option<&Path>) -> PathBuf {
@@ -253,7 +268,7 @@ fn resolve_root(explicit: Option<&Path>) -> PathBuf {
     }
 }
 
-fn load_config_for_root(root: &Path) -> AssayConfig {
+pub(crate) fn load_config_for_root(root: &Path) -> AssayConfig {
     let direct = root.join("assay.toml");
     if direct.is_file() {
         if let Ok(raw) = fs::read_to_string(&direct) {
@@ -477,7 +492,7 @@ fn resolve_trace_targets(
     }
 }
 
-fn run_check_once(
+pub(crate) fn run_check_once(
     root: &Path,
     strict: bool,
     staged: bool,
@@ -1404,6 +1419,24 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                 ),
                 true,
             )
+        }
+        Commands::Hook { action } => {
+            let raw = match hook::read_stdin_bounded(io::stdin().lock(), hook::MAX_HOOK_STDIN_BYTES)
+            {
+                Ok(s) => s,
+                Err(e) => {
+                    return (
+                        AssayExitCode::UsageOrWaiver,
+                        format!("hook error: {e}\n"),
+                        false,
+                    )
+                }
+            };
+            let (code, out) = match action {
+                HookCommand::Pretooluse => hook::handle_pretooluse_input(&raw, &root),
+                HookCommand::Stop => hook::handle_stop_input(&raw, &root),
+            };
+            (code, out, true)
         }
     }
 }
