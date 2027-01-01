@@ -19,9 +19,9 @@ use assay_gate::{
     verify_offline_bundle, ArtifactAuditSpec, GateSpec, GitDiffOutcome, GitDiffRequest,
 };
 use assay_lock::{
-    check_relaxations, check_tombstone_reuse, compile_lock, compute_config_hash, diff_locks,
-    evaluate_waivers, migrate_lock_str, parse_lock_bytes, verify_lock_integrity, write_atomic,
-    AdvisoryLockGuard, LockInputs,
+    check_relaxations, check_tombstone_reuse, compile_lock, compute_config_hash,
+    compute_excludes_union, diff_locks, evaluate_waivers, migrate_lock_str, parse_lock_bytes,
+    today_utc_date, verify_lock_integrity, write_atomic, AdvisoryLockGuard, LockInputs,
 };
 use assay_mcp::{serve_stdio, McpConfig};
 use assay_report::{
@@ -29,10 +29,11 @@ use assay_report::{
 };
 use assay_spec::{
     check_unit_parity, import_spec, lint_ears, merge_chunks, parse_markdown_bytes,
-    parse_toml_bytes, parse_yaml_bytes, ImportFormat, MergedSpec,
+    parse_toml_bytes, parse_yaml_bytes, Glossary, ImportFormat, MergedSpec,
 };
 use assay_trace::{
-    check_trace_coverage_and_staleness, trace_files_resilient, TraceCache, TraceOptions,
+    check_trace_coverage_and_staleness, check_untagged_public_surface, trace_files_resilient,
+    LanguageKind, TraceCache, TraceOptions,
 };
 use clap::{error::ErrorKind, Parser, Subcommand, ValueEnum};
 use std::collections::BTreeMap;
@@ -111,6 +112,12 @@ enum Commands {
         /// Explicitly migrate an older lock schema version if present.
         #[arg(long)]
         migrate: bool,
+        /// Authorize FORBID / criticality / exclude / config relaxations (requires `--reason`).
+        #[arg(long)]
+        allow_relax: bool,
+        /// Recorded reason for an authorized relaxation.
+        #[arg(long)]
+        reason: Option<String>,
     },
     /// Run full deterministic spec, lock, and AST trace verification.
     Check {
@@ -205,9 +212,9 @@ enum Commands {
     },
     /// List or check scoped UTC waivers in `spec.lock.json`.
     Waiver {
-        /// Current UTC date (`YYYY-MM-DD`) for expiry verification.
-        #[arg(long, default_value = "2026-12-31")]
-        today: String,
+        /// Optional UTC date (`YYYY-MM-DD`) override for expiry verification (defaults to current UTC date).
+        #[arg(long)]
+        today: Option<String>,
     },
     /// Audit a built artifact for size limit, SHA-256, and forbidden byte strings.
     AuditArtifact {
@@ -225,9 +232,9 @@ enum Commands {
     },
     /// Start the built-in read-only stdio JSON-RPC 2.0 MCP server.
     Mcp {
-        /// Token budget per paginated response.
-        #[arg(long, default_value_t = 2000)]
-        token_budget: usize,
+        /// Token budget per paginated response (defaults to `mcp.default_token_budget` in `assay.toml`).
+        #[arg(long)]
+        token_budget: Option<usize>,
     },
     /// Run built-in self-qualification checks.
     SelfTest,
@@ -305,7 +312,80 @@ fn collect_spec_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn collect_source_files(root: &Path) -> Vec<PathBuf> {
+fn trace_options_from_config(cfg: &AssayConfig) -> TraceOptions {
+    TraceOptions {
+        impl_markers: cfg.trace.impl_markers.clone(),
+        verify_markers: cfg.trace.verify_markers.clone(),
+        skip_minified: true,
+    }
+}
+
+fn language_enabled(lang: LanguageKind, allowed: &[String]) -> bool {
+    if allowed.is_empty() {
+        return true;
+    }
+    let key = match lang {
+        LanguageKind::Rust => "rust",
+        LanguageKind::Python => "python",
+        LanguageKind::TypeScript | LanguageKind::Tsx => "typescript",
+        LanguageKind::JavaScript => "javascript",
+        LanguageKind::Go => "go",
+        LanguageKind::C => "c",
+    };
+    allowed.iter().any(|a| a.eq_ignore_ascii_case(key))
+}
+
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let pat: Vec<char> = pattern.chars().collect();
+    let txt: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti: usize = 0;
+
+    while ti < txt.len() {
+        if pi < pat.len() && pat[pi] == '*' {
+            while pi < pat.len() && pat[pi] == '*' {
+                pi += 1;
+            }
+            star_pi = Some(pi);
+            star_ti = ti;
+        } else if pi < pat.len() && (pat[pi] == '?' || pat[pi] == txt[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if let Some(sp) = star_pi {
+            star_ti += 1;
+            ti = star_ti;
+            pi = sp;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == '*' {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+fn is_excluded_path(rel_posix: &str, excludes: &[String]) -> bool {
+    excludes.iter().any(|raw| {
+        let pat = raw.trim().replace('\\', "/");
+        if pat.is_empty() {
+            return false;
+        }
+        let trimmed = pat.trim_end_matches('/');
+        if rel_posix == trimmed || rel_posix.starts_with(&format!("{trimmed}/")) {
+            return true;
+        }
+        if let Some(prefix) = pat.strip_suffix("/**") {
+            if rel_posix == prefix || rel_posix.starts_with(&format!("{prefix}/")) {
+                return true;
+            }
+        }
+        glob_match(&pat, rel_posix)
+    })
+}
+
+fn collect_source_files(root: &Path, cfg: &AssayConfig) -> Vec<PathBuf> {
     let mut files = Vec::new();
     walk_files_by_ext(
         root,
@@ -313,11 +393,24 @@ fn collect_source_files(root: &Path) -> Vec<PathBuf> {
         &["rs", "py", "ts", "tsx", "js", "jsx", "go", "c", "h"],
         &mut files,
     );
+    let specignore_raw = fs::read_to_string(root.join(".specignore")).ok();
+    let (excludes, _) = compute_excludes_union(&cfg.spec.exclude, specignore_raw.as_deref());
+    files.retain(|rel| {
+        let posix = rel.to_string_lossy().replace('\\', "/");
+        if is_excluded_path(&posix, &excludes) {
+            return false;
+        }
+        LanguageKind::from_path(rel)
+            .is_some_and(|lang| language_enabled(lang, &cfg.trace.languages))
+    });
     files.sort();
     files
 }
 
-fn load_specs(root: &Path, cfg: &AssayConfig) -> Result<(MergedSpec, usize), AssayExitCode> {
+fn load_specs(
+    root: &Path,
+    cfg: &AssayConfig,
+) -> Result<(MergedSpec, usize, Vec<Finding>), AssayExitCode> {
     let spec_files = collect_spec_files(root);
     if spec_files.is_empty() {
         // Zero spec files found -> EXIT_SPEC_ERROR (3) (`B01_Q073`).
@@ -326,6 +419,7 @@ fn load_specs(root: &Path, cfg: &AssayConfig) -> Result<(MergedSpec, usize), Ass
     let guard = RepoPathGuard::new(root, cfg.project.max_file_bytes)
         .map_err(|_| AssayExitCode::Internal)?;
     let mut chunks = Vec::new();
+    let mut link_findings = Vec::new();
     for rel in &spec_files {
         let resolved = guard.resolve(rel).map_err(|_| AssayExitCode::SpecError)?;
         let bytes = fs::read(&resolved).map_err(|_| AssayExitCode::Internal)?;
@@ -338,21 +432,28 @@ fn load_specs(root: &Path, cfg: &AssayConfig) -> Result<(MergedSpec, usize), Ass
         let chunk = match ext.as_str() {
             "toml" => parse_toml_bytes(&bytes, &rel_str, &cfg.project.default_owner),
             "yaml" | "yml" => parse_yaml_bytes(&bytes, &rel_str, &cfg.project.default_owner),
-            "md" => parse_markdown_bytes(&bytes, &rel_str, &cfg.project.default_owner).chunk,
+            "md" => {
+                let md_out = parse_markdown_bytes(&bytes, &rel_str, &cfg.project.default_owner);
+                if cfg.lint.check_doc_links {
+                    link_findings.extend(md_out.link_findings);
+                }
+                md_out.chunk
+            }
             _ => continue,
         };
         chunks.push(chunk);
     }
-    Ok((merge_chunks(chunks), spec_files.len()))
+    Ok((merge_chunks(chunks), spec_files.len(), link_findings))
 }
 
 fn resolve_trace_targets(
     root: &Path,
+    cfg: &AssayConfig,
     staged: bool,
     base: Option<String>,
 ) -> Result<Vec<PathBuf>, (AssayExitCode, String)> {
     if !staged && base.is_none() {
-        return Ok(collect_source_files(root));
+        return Ok(collect_source_files(root, cfg));
     }
     let outcome = changed_files(&GitDiffRequest {
         repo_root: root.to_path_buf(),
@@ -386,7 +487,7 @@ fn run_check_once(
     use_color: bool,
 ) -> (AssayExitCode, String, bool) {
     let cfg = load_config_for_root(root);
-    let (merged, _spec_count) = match load_specs(root, &cfg) {
+    let (merged, _spec_count, link_findings) = match load_specs(root, &cfg) {
         Ok(v) => v,
         Err(AssayExitCode::SpecError) => {
             return (
@@ -405,10 +506,25 @@ fn run_check_once(
     };
 
     let mut findings: Vec<Finding> = merged.findings;
+    findings.extend(link_findings);
     let reqs: Vec<_> = merged.requirements.values().cloned().collect();
 
+    // Fail-closed if spec files exist but declare zero requirements.
+    if reqs.is_empty() {
+        findings.push(Finding {
+            code: ErrorCode::AsE004,
+            severity: Severity::Blocker,
+            rule_id: None,
+            message: "specification files contain zero requirements (fail-closed)".to_owned(),
+            span: None,
+            repair_hint: None,
+            handoff_question: None,
+        });
+    }
+
     // EARS lint
-    let ears_mode = if strict {
+    let strict_mode = strict || cfg.project.strict;
+    let ears_mode = if strict_mode {
         assay_core::EarsMode::Strict
     } else {
         cfg.lint.ears
@@ -420,10 +536,11 @@ fn run_check_once(
         findings.extend(check_unit_parity(&reqs));
     }
 
-    // Lock integrity & tombstones
+    // Lock integrity, tombstones, relaxation check, and waivers
     let lock_path = root.join(&cfg.spec.lock_file);
     let mut lock_hash = None;
     let mut tombstones = Vec::new();
+    let mut waivers = Vec::new();
     if lock_path.is_file() {
         match fs::read(&lock_path).and_then(|b| {
             parse_lock_bytes(&b).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
@@ -432,7 +549,24 @@ fn run_check_once(
                 lock_hash = Some(lock.merkle_root.clone());
                 findings.extend(verify_lock_integrity(&lock));
                 findings.extend(check_tombstone_reuse(&reqs, &lock.tombstones));
-                tombstones = lock.tombstones;
+                tombstones = lock.tombstones.clone();
+                waivers = lock.waivers.clone();
+
+                let config_hash = compute_config_hash(&cfg).ok();
+                if let Ok(head_lock) = compile_lock(LockInputs {
+                    requirements: reqs.clone(),
+                    wont_have: merged.wont_have.clone(),
+                    deferred: merged.deferred.clone(),
+                    tombstones: lock.tombstones.clone(),
+                    waivers: lock.waivers.clone(),
+                    config_excludes: cfg.spec.exclude.clone(),
+                    specignore_raw: fs::read_to_string(root.join(".specignore")).ok(),
+                    config_hash,
+                }) {
+                    let diff = diff_locks(&lock, &head_lock);
+                    let (relax_findings, _) = check_relaxations(&diff, false, None);
+                    findings.extend(relax_findings);
+                }
             }
             Err(e) => {
                 return (
@@ -442,19 +576,62 @@ fn run_check_once(
                 );
             }
         }
+    } else if strict_mode {
+        findings.push(Finding {
+            code: ErrorCode::AsE010,
+            severity: Severity::Blocker,
+            rule_id: None,
+            message: format!(
+                "lock file `{}` is missing in strict mode; run `assay lock`",
+                cfg.spec.lock_file
+            ),
+            span: None,
+            repair_hint: None,
+            handoff_question: None,
+        });
     }
 
     // Trace via assay-gate::git -> assay-trace (pure data handoff)
-    let targets = match resolve_trace_targets(root, staged, base) {
+    let targets = match resolve_trace_targets(root, &cfg, staged, base) {
         Ok(t) => t,
         Err((code, msg)) => return (code, msg, false),
     };
 
-    if let Ok(guard) = RepoPathGuard::new(root, cfg.project.max_file_bytes) {
+    let guard_opt = RepoPathGuard::new(root, cfg.project.max_file_bytes).ok();
+    if let Some(guard) = guard_opt.as_ref() {
+        if let Some(glossary_rel) = &cfg.spec.glossary_file {
+            match guard.read_utf8(Path::new(glossary_rel)) {
+                Ok(raw) => match Glossary::from_toml_str(&raw) {
+                    Ok(glossary) => findings.extend(glossary.check_drift(&reqs)),
+                    Err(e) => findings.push(Finding {
+                        code: ErrorCode::AsE004,
+                        severity: Severity::Blocker,
+                        rule_id: None,
+                        message: format!("invalid glossary `{glossary_rel}`: {e}"),
+                        span: None,
+                        repair_hint: None,
+                        handoff_question: None,
+                    }),
+                },
+                Err(e) => findings.push(Finding {
+                    code: ErrorCode::AsE004,
+                    severity: Severity::Blocker,
+                    rule_id: None,
+                    message: format!("failed to read glossary `{glossary_rel}`: {e}"),
+                    span: None,
+                    repair_hint: None,
+                    handoff_question: None,
+                }),
+            }
+        }
+
         let cache = TraceCache::for_repo(root);
-        let opts = TraceOptions::default();
-        let batch = trace_files_resilient(&guard, &targets, &opts, Some(&cache));
+        let opts = trace_options_from_config(&cfg);
+        let batch = trace_files_resilient(guard, &targets, &opts, Some(&cache));
         findings.extend(batch.findings);
+        if cfg.trace.flag_untagged_public_symbols {
+            findings.extend(check_untagged_public_surface(&batch.results, true));
+        }
         let markers: Vec<_> = batch.results.into_iter().flat_map(|r| r.markers).collect();
         findings.extend(check_trace_coverage_and_staleness(
             &reqs,
@@ -463,27 +640,67 @@ fn run_check_once(
         ));
     }
 
+    // Evaluate scoped UTC waivers against all findings using real UTC date.
+    let today_utc = today_utc_date();
+    let waiver_eval = evaluate_waivers(&waivers, &findings, &today_utc);
+    let waiver_exit_override = waiver_eval.exit_code_override();
+    let findings = waiver_eval.active_findings;
+
+    // Per-rule ProofSplit accounting (visible rules).
     let mut proof = ProofSplit::default();
+    if reqs.is_empty() {
+        proof.visible.record(Verdict::Fail);
+    } else {
+        for req in &reqs {
+            let mut rule_verdict = Verdict::Pass;
+            for f in &findings {
+                if f.rule_id.as_ref() == Some(&req.id) {
+                    let fv = match f.severity {
+                        Severity::Blocker | Severity::Drift => Verdict::Fail,
+                        Severity::Stale | Severity::WeakEvidence => Verdict::Inconclusive,
+                        Severity::Info => Verdict::Pass,
+                    };
+                    rule_verdict = rule_verdict.combine(fv);
+                }
+            }
+            proof.visible.record(rule_verdict);
+        }
+    }
+
     let verdict = if findings
         .iter()
         .any(|f| matches!(f.severity, Severity::Blocker | Severity::Drift))
     {
-        proof.visible.record(Verdict::Fail);
         Verdict::Fail
     } else if findings
         .iter()
         .any(|f| matches!(f.severity, Severity::Stale | Severity::WeakEvidence))
     {
-        proof.visible.record(Verdict::Inconclusive);
         Verdict::Inconclusive
     } else {
-        proof.visible.record(Verdict::Pass);
         Verdict::Pass
     };
 
+    let final_exit = waiver_exit_override.unwrap_or_else(|| verdict.to_exit_code());
+
     let mut report = VerificationReport::new(verdict, proof, findings);
+    report.exit_code = final_exit.code();
     report.commit_sha = head_sha(root).ok().flatten();
     report.lock_hash = lock_hash;
+
+    // Populate source_lines for spanned files so SARIF UTF-16 column conversion is exact.
+    if let Some(guard) = guard_opt.as_ref() {
+        for f in &report.findings {
+            if let Some(span) = &f.span {
+                if !report.source_lines.contains_key(&span.file) {
+                    if let Ok(text) = guard.read_utf8(Path::new(&span.file)) {
+                        let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+                        report.source_lines.insert(span.file.clone(), lines);
+                    }
+                }
+            }
+        }
+    }
 
     let rendered = match format {
         OutputFormat::Json => {
@@ -526,10 +743,10 @@ fn run_check_once(
                 false,
             );
         }
-        return (verdict.to_exit_code(), String::new(), true);
+        return (final_exit, String::new(), true);
     }
 
-    (verdict.to_exit_code(), rendered, true)
+    (final_exit, rendered, true)
 }
 
 fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
@@ -549,7 +766,11 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                 false,
             ),
         },
-        Commands::Lock { migrate } => {
+        Commands::Lock {
+            migrate,
+            allow_relax,
+            reason,
+        } => {
             let cfg = load_config_for_root(&root);
             let lock_path = root.join(&cfg.spec.lock_file);
             if migrate && lock_path.is_file() {
@@ -563,7 +784,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                     }
                 }
             }
-            let (merged, _) = match load_specs(&root, &cfg) {
+            let (merged, _, _) = match load_specs(&root, &cfg) {
                 Ok(v) => v,
                 Err(code) => {
                     return (
@@ -597,15 +818,38 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                 }
                 return (AssayExitCode::SpecError, msg, false);
             }
-            let existing_tombstones = if lock_path.is_file() {
-                fs::read(&lock_path)
+            if merged.requirements.is_empty() {
+                return (
+                    AssayExitCode::SpecError,
+                    "error [AS-E004]: specification files contain zero requirements\n".to_owned(),
+                    false,
+                );
+            }
+            let existing_lock = if lock_path.is_file() {
+                match fs::read(&lock_path)
                     .ok()
                     .and_then(|b| parse_lock_bytes(&b).ok())
-                    .map(|l| l.tombstones)
-                    .unwrap_or_default()
+                {
+                    Some(l) => Some(l),
+                    None => {
+                        return (
+                            AssayExitCode::SpecError,
+                            "error [AS-E012]: existing spec.lock.json is invalid\n".to_owned(),
+                            false,
+                        );
+                    }
+                }
             } else {
-                Vec::new()
+                None
             };
+            let existing_tombstones = existing_lock
+                .as_ref()
+                .map(|l| l.tombstones.clone())
+                .unwrap_or_default();
+            let existing_waivers = existing_lock
+                .as_ref()
+                .map(|l| l.waivers.clone())
+                .unwrap_or_default();
             let reuse = check_tombstone_reuse(
                 &merged.requirements.values().cloned().collect::<Vec<_>>(),
                 &existing_tombstones,
@@ -623,7 +867,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                 wont_have: merged.wont_have,
                 deferred: merged.deferred,
                 tombstones: existing_tombstones,
-                waivers: Vec::new(),
+                waivers: existing_waivers,
                 config_excludes: cfg.spec.exclude,
                 specignore_raw: fs::read_to_string(root.join(".specignore")).ok(),
                 config_hash,
@@ -637,6 +881,23 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                     )
                 }
             };
+            // Enforce anti-relaxation gate when updating an existing lockfile.
+            if let Some(base_lock) = existing_lock.as_ref() {
+                let diff = diff_locks(base_lock, &lock);
+                let (relax_findings, relax_exit) =
+                    check_relaxations(&diff, allow_relax, reason.as_deref());
+                if relax_exit != AssayExitCode::Pass {
+                    let mut msg = String::new();
+                    for f in &relax_findings {
+                        msg.push_str(&format!(
+                            "error [{}]: {}\n",
+                            f.code.as_str(),
+                            redact_secrets(&f.message).0
+                        ));
+                    }
+                    return (relax_exit, msg, false);
+                }
+            }
             let bytes = match lock.to_canonical_json_bytes() {
                 Ok(b) => b,
                 Err(e) => {
@@ -721,7 +982,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
         }
         Commands::Trace { staged, base, json } => {
             let cfg = load_config_for_root(&root);
-            let targets = match resolve_trace_targets(&root, staged, base) {
+            let targets = match resolve_trace_targets(&root, &cfg, staged, base) {
                 Ok(t) => t,
                 Err((code, msg)) => return (code, msg, false),
             };
@@ -733,8 +994,8 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                 );
             };
             let cache = TraceCache::for_repo(&root);
-            let batch =
-                trace_files_resilient(&guard, &targets, &TraceOptions::default(), Some(&cache));
+            let trace_opts = trace_options_from_config(&cfg);
+            let batch = trace_files_resilient(&guard, &targets, &trace_opts, Some(&cache));
             let results = batch.results;
             let marker_count: usize = results.iter().map(|r| r.markers.len()).sum();
             if json {
@@ -777,7 +1038,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                     false,
                 );
             };
-            let (merged, _) = match load_specs(&root, &cfg) {
+            let (merged, _, _) = match load_specs(&root, &cfg) {
                 Ok(v) => v,
                 Err(code) => {
                     return (
@@ -974,6 +1235,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
             ),
         },
         Commands::Waiver { today } => {
+            let today = today.unwrap_or_else(today_utc_date);
             let cfg = load_config_for_root(&root);
             let lock_path = root.join(&cfg.spec.lock_file);
             let Ok(bytes) = fs::read(&lock_path) else {
@@ -1041,8 +1303,9 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
             }
         }
         Commands::Mcp { token_budget } => {
+            let cfg = load_config_for_root(&root);
             let mut mcp_cfg = McpConfig::read_only(&root);
-            mcp_cfg.default_token_budget = token_budget;
+            mcp_cfg.default_token_budget = token_budget.unwrap_or(cfg.mcp.default_token_budget);
             let stdin = io::stdin();
             let stdout = io::stdout();
             match serve_stdio(&mcp_cfg, stdin.lock(), stdout.lock()) {
@@ -1434,6 +1697,178 @@ mod tests {
         assert_eq!(c_trace, AssayExitCode::Pass);
         let tr: serde_json::Value = serde_json::from_str(&out_trace).unwrap();
         assert_eq!(tr["markers"], 2, "valid sibling file must still be traced");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lock_blocks_unauthorized_relaxation_and_preserves_waivers() {
+        let dir = unique_temp_dir("lock_relax_waiver");
+        let root = dir.to_str().unwrap();
+        let cancel = AtomicBool::new(false);
+
+        let (c_init, _) = run_with_args(["assay", "--root", root, "init"], &cancel);
+        assert_eq!(c_init, AssayExitCode::Pass);
+
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("src/lib.rs"),
+            "// assay[impl CORE-001]\npub fn ok() -> bool { true }\n// assay[verify CORE-001]\n#[test]\nfn test_ok() { assert!(ok()); }\n",
+        )
+        .unwrap();
+
+        // Seed a critical requirement in specs/core.toml before initial lock
+        fs::write(
+            dir.join("specs/core.toml"),
+            "[[requirements]]\nid = \"CORE-001\"\ntitle = \"Critical contract\"\nstatement = \"The system shall enforce strict isolation.\"\nkind = \"required\"\ncriticality = \"critical\"\n",
+        )
+        .unwrap();
+
+        let (c_lock, _) = run_with_args(["assay", "--root", root, "lock"], &cancel);
+        assert_eq!(c_lock, AssayExitCode::Pass);
+
+        // Attach a valid future waiver to spec.lock.json and recompute Merkle root
+        let lock_path = dir.join("spec.lock.json");
+        let existing = parse_lock_bytes(&fs::read(&lock_path).unwrap()).unwrap();
+        let cfg = load_config_for_root(&dir);
+        let (merged, _, _) = load_specs(&dir, &cfg).unwrap();
+        let seeded_waiver = assay_core::Waiver {
+            id: "W-001".to_owned(),
+            rule_id: assay_core::RequirementId::parse("CORE-001").unwrap(),
+            scope: "src/lib.rs".to_owned(),
+            reason: "tracked follow-up".to_owned(),
+            approver: "@qa".to_owned(),
+            expires_at: "2099-12-31".to_owned(),
+            sha256: "a".repeat(64),
+        };
+        let with_waiver = compile_lock(LockInputs {
+            requirements: merged.requirements.into_values().collect(),
+            wont_have: merged.wont_have,
+            deferred: merged.deferred,
+            tombstones: existing.tombstones,
+            waivers: vec![seeded_waiver],
+            config_excludes: cfg.spec.exclude.clone(),
+            specignore_raw: fs::read_to_string(dir.join(".specignore")).ok(),
+            config_hash: compute_config_hash(&cfg).ok(),
+        })
+        .unwrap();
+        fs::write(&lock_path, serde_json::to_vec_pretty(&with_waiver).unwrap()).unwrap();
+
+        // Downgrade CORE-001 criticality from critical -> normal (SecurityDowngrade -> AS-E013)
+        fs::write(
+            dir.join("specs/core.toml"),
+            "[[requirements]]\nid = \"CORE-001\"\ntitle = \"Critical contract\"\nstatement = \"The system shall enforce strict isolation.\"\nkind = \"required\"\ncriticality = \"normal\"\n",
+        )
+        .unwrap();
+
+        // 1. `assay check` catches unauthorized relaxation against spec.lock.json
+        let (c_check, out_check) = run_with_args(
+            ["assay", "--root", root, "check", "--format", "json"],
+            &cancel,
+        );
+        assert_eq!(c_check, AssayExitCode::Fail);
+        assert!(
+            out_check.contains("AS-E013"),
+            "expected AS-E013 in check output: {out_check}"
+        );
+
+        // 2. `assay lock` without --allow-relax blocks relaxation (exit 4)
+        let (c_rel_block, out_rel_block) =
+            run_with_args(["assay", "--root", root, "lock"], &cancel);
+        assert_eq!(c_rel_block, AssayExitCode::UsageOrWaiver);
+        assert!(
+            out_rel_block.contains("AS-E013"),
+            "expected AS-E013 in lock output: {out_rel_block}"
+        );
+
+        // 3. `assay lock --allow-relax --reason ...` succeeds and preserves existing waivers
+        let (c_rel_ok, out_rel_ok) = run_with_args(
+            [
+                "assay",
+                "--root",
+                root,
+                "lock",
+                "--allow-relax",
+                "--reason",
+                "approved migration",
+            ],
+            &cancel,
+        );
+        assert_eq!(c_rel_ok, AssayExitCode::Pass, "lock output: {out_rel_ok}");
+        let updated = parse_lock_bytes(&fs::read(&lock_path).unwrap()).unwrap();
+        assert_eq!(
+            updated.waivers.len(),
+            1,
+            "existing waivers must be preserved"
+        );
+        assert_eq!(updated.waivers[0].id, "W-001");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_enforces_expired_waivers_and_records_proof_split() {
+        let dir = unique_temp_dir("expired_waiver_proof_split");
+        let root = dir.to_str().unwrap();
+        let cancel = AtomicBool::new(false);
+
+        let (c_init, _) = run_with_args(["assay", "--root", root, "init"], &cancel);
+        assert_eq!(c_init, AssayExitCode::Pass);
+
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("src/lib.rs"),
+            "// assay[impl CORE-001]\npub fn ok() -> bool { true }\n// assay[verify CORE-001]\n#[test]\nfn test_ok() { assert!(ok()); }\n",
+        )
+        .unwrap();
+
+        let (c_lock, _) = run_with_args(["assay", "--root", root, "lock"], &cancel);
+        assert_eq!(c_lock, AssayExitCode::Pass);
+
+        // Seed an expired waiver into spec.lock.json
+        let lock_path = dir.join("spec.lock.json");
+        let cfg = load_config_for_root(&dir);
+        let (merged, _, _) = load_specs(&dir, &cfg).unwrap();
+        let expired_waiver = assay_core::Waiver {
+            id: "W-EXP".to_owned(),
+            rule_id: assay_core::RequirementId::parse("CORE-001").unwrap(),
+            scope: "src/lib.rs".to_owned(),
+            reason: "old waiver".to_owned(),
+            approver: "@qa".to_owned(),
+            expires_at: "2020-01-01".to_owned(),
+            sha256: "b".repeat(64),
+        };
+        let lock = compile_lock(LockInputs {
+            requirements: merged.requirements.into_values().collect(),
+            wont_have: merged.wont_have,
+            deferred: merged.deferred,
+            tombstones: Vec::new(),
+            waivers: vec![expired_waiver],
+            config_excludes: cfg.spec.exclude.clone(),
+            specignore_raw: fs::read_to_string(dir.join(".specignore")).ok(),
+            config_hash: compute_config_hash(&cfg).ok(),
+        })
+        .unwrap();
+        fs::write(&lock_path, serde_json::to_vec_pretty(&lock).unwrap()).unwrap();
+
+        let (c_check, out_check, to_stdout) = run_with_args_stream(
+            ["assay", "--root", root, "check", "--format", "json"],
+            &cancel,
+        );
+        assert_eq!(
+            c_check,
+            AssayExitCode::UsageOrWaiver,
+            "expired waiver must exit 4: {out_check}"
+        );
+        assert!(to_stdout);
+        let parsed: serde_json::Value = serde_json::from_str(&out_check).unwrap();
+        assert_eq!(parsed["exit_code"], 4);
+        assert!(
+            out_check.contains("AS-E036"),
+            "expected AS-E036 for expired waiver: {out_check}"
+        );
+        assert_eq!(parsed["proof"]["visible"]["pass"], 0);
+        assert_eq!(parsed["proof"]["visible"]["fail"], 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

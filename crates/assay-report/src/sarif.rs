@@ -22,6 +22,22 @@ pub fn utf8_col_to_utf16_col(line_text: &str, utf8_byte_col_1based: usize) -> us
     utf16_units + 1
 }
 
+/// Percent-encodes a relative POSIX artifact path into a valid RFC 3986 SARIF URI.
+pub fn percent_encode_uri(path: &str) -> String {
+    let posix = path.replace('\\', "/");
+    let mut out = String::with_capacity(posix.len());
+    for byte in posix.as_bytes() {
+        let is_unreserved =
+            byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'.' | b'_' | b'~' | b'/');
+        if is_unreserved {
+            out.push(*byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 const fn sarif_level(severity: Severity) -> &'static str {
     match severity {
         Severity::Blocker | Severity::Drift => "error",
@@ -76,7 +92,7 @@ pub fn render_sarif(report: &VerificationReport) -> Result<String, ReportError> 
                     json!([{
                         "physicalLocation": {
                             "artifactLocation": {
-                                "uri": span.file
+                                "uri": percent_encode_uri(&span.file)
                             },
                             "region": {
                                 "startLine": line,

@@ -9,17 +9,20 @@
 //! - Flushes stdout after every frame and exits cleanly on EOF.
 
 use assay_core::{
-    discover_config, redact_secrets, AssayConfig, Disposition, ErrorCode, RepoPathGuard, Verdict,
+    discover_config, redact_secrets, AssayConfig, Disposition, ErrorCode, Finding, RepoPathGuard,
+    Severity, Verdict,
 };
 use assay_lock::{
-    compile_lock, compute_config_hash, diff_locks, parse_lock_bytes, verify_lock_integrity,
-    LockInputs,
+    check_relaxations, check_tombstone_reuse, compile_lock, compute_config_hash,
+    compute_excludes_union, diff_locks, evaluate_waivers, parse_lock_bytes, today_utc_date,
+    verify_lock_integrity, LockInputs,
 };
 use assay_spec::{
-    merge_chunks, parse_markdown_bytes, parse_toml_bytes, parse_yaml_bytes, MergedSpec,
+    merge_chunks, parse_markdown_bytes, parse_toml_bytes, parse_yaml_bytes, Glossary, MergedSpec,
 };
 use assay_trace::{
-    check_trace_coverage_and_staleness, trace_files_resilient, TraceCache, TraceOptions,
+    check_trace_coverage_and_staleness, check_untagged_public_surface, trace_files_resilient,
+    LanguageKind, TraceCache, TraceOptions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -30,6 +33,8 @@ use thiserror::Error;
 
 /// Default token budget for MCP responses (`B08_Q098`).
 pub const DEFAULT_TOKEN_BUDGET: usize = 2000;
+/// Maximum allowed JSON-RPC line size over stdio (`4 MiB`) to prevent OOM DoS.
+pub const MAX_MCP_LINE_BYTES: usize = 4 * 1024 * 1024;
 
 /// MCP protocol version advertised during `initialize`.
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
@@ -125,20 +130,78 @@ struct JsonRpcError {
     message: String,
 }
 
-/// Runs the line-delimited stdio JSON-RPC 2.0 loop until clean EOF.
+enum BoundedLine {
+    Eof,
+    Line(String),
+    TooLong,
+}
+
+fn read_line_bounded<R: BufRead>(reader: &mut R, max_bytes: usize) -> std::io::Result<BoundedLine> {
+    let mut buf = Vec::new();
+    let mut exceeded = false;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            if exceeded {
+                return Ok(BoundedLine::TooLong);
+            }
+            if buf.is_empty() {
+                return Ok(BoundedLine::Eof);
+            }
+            return Ok(BoundedLine::Line(
+                String::from_utf8_lossy(&buf).into_owned(),
+            ));
+        }
+        let nl_pos = available.iter().position(|&b| b == b'\n');
+        let take_len = nl_pos.map(|p| p + 1).unwrap_or(available.len());
+        if !exceeded {
+            if buf.len().saturating_add(take_len) > max_bytes {
+                exceeded = true;
+                buf.clear();
+            } else {
+                buf.extend_from_slice(&available[..take_len]);
+            }
+        }
+        reader.consume(take_len);
+        if nl_pos.is_some() {
+            if exceeded {
+                return Ok(BoundedLine::TooLong);
+            }
+            return Ok(BoundedLine::Line(
+                String::from_utf8_lossy(&buf).into_owned(),
+            ));
+        }
+    }
+}
+
+/// Runs the line-delimited stdio JSON-RPC 2.0 loop until clean EOF, with a 4 MiB line cap.
 pub fn serve_stdio<R: BufRead, W: Write>(
     config: &McpConfig,
     mut reader: R,
     mut writer: W,
 ) -> Result<(), McpError> {
-    let mut line = String::new();
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            // Clean EOF exit.
-            return Ok(());
-        }
+        let line = match read_line_bounded(&mut reader, MAX_MCP_LINE_BYTES)? {
+            BoundedLine::Eof => return Ok(()),
+            BoundedLine::TooLong => {
+                let resp = JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id: Value::Null,
+                    result: None,
+                    error: Some(JsonRpcError {
+                        code: -32600,
+                        message: format!(
+                            "request line exceeds maximum size ({MAX_MCP_LINE_BYTES} bytes)"
+                        ),
+                    }),
+                };
+                let encoded = serde_json::to_string(&resp)?;
+                writeln!(writer, "{encoded}")?;
+                writer.flush()?;
+                continue;
+            }
+            BoundedLine::Line(s) => s,
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -333,7 +396,80 @@ fn collect_spec_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn collect_source_files(root: &Path) -> Vec<PathBuf> {
+fn trace_options_from_config(cfg: &AssayConfig) -> TraceOptions {
+    TraceOptions {
+        impl_markers: cfg.trace.impl_markers.clone(),
+        verify_markers: cfg.trace.verify_markers.clone(),
+        skip_minified: true,
+    }
+}
+
+fn language_enabled(lang: LanguageKind, allowed: &[String]) -> bool {
+    if allowed.is_empty() {
+        return true;
+    }
+    let key = match lang {
+        LanguageKind::Rust => "rust",
+        LanguageKind::Python => "python",
+        LanguageKind::TypeScript | LanguageKind::Tsx => "typescript",
+        LanguageKind::JavaScript => "javascript",
+        LanguageKind::Go => "go",
+        LanguageKind::C => "c",
+    };
+    allowed.iter().any(|a| a.eq_ignore_ascii_case(key))
+}
+
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let pat: Vec<char> = pattern.chars().collect();
+    let txt: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti: usize = 0;
+
+    while ti < txt.len() {
+        if pi < pat.len() && pat[pi] == '*' {
+            while pi < pat.len() && pat[pi] == '*' {
+                pi += 1;
+            }
+            star_pi = Some(pi);
+            star_ti = ti;
+        } else if pi < pat.len() && (pat[pi] == '?' || pat[pi] == txt[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if let Some(sp) = star_pi {
+            star_ti += 1;
+            ti = star_ti;
+            pi = sp;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == '*' {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+fn is_excluded_path(rel_posix: &str, excludes: &[String]) -> bool {
+    excludes.iter().any(|raw| {
+        let pat = raw.trim().replace('\\', "/");
+        if pat.is_empty() {
+            return false;
+        }
+        let trimmed = pat.trim_end_matches('/');
+        if rel_posix == trimmed || rel_posix.starts_with(&format!("{trimmed}/")) {
+            return true;
+        }
+        if let Some(prefix) = pat.strip_suffix("/**") {
+            if rel_posix == prefix || rel_posix.starts_with(&format!("{prefix}/")) {
+                return true;
+            }
+        }
+        glob_match(&pat, rel_posix)
+    })
+}
+
+fn collect_source_files(root: &Path, cfg: &AssayConfig) -> Vec<PathBuf> {
     let mut files = Vec::new();
     walk_files_by_ext(
         root,
@@ -341,6 +477,16 @@ fn collect_source_files(root: &Path) -> Vec<PathBuf> {
         &["rs", "py", "ts", "tsx", "js", "jsx", "go", "c", "h"],
         &mut files,
     );
+    let specignore_raw = fs::read_to_string(root.join(".specignore")).ok();
+    let (excludes, _) = compute_excludes_union(&cfg.spec.exclude, specignore_raw.as_deref());
+    files.retain(|rel| {
+        let posix = rel.to_string_lossy().replace('\\', "/");
+        if is_excluded_path(&posix, &excludes) {
+            return false;
+        }
+        LanguageKind::from_path(rel)
+            .is_some_and(|lang| language_enabled(lang, &cfg.trace.languages))
+    });
     files.sort();
     files
 }
@@ -375,12 +521,13 @@ fn walk_files_by_ext(dir: &Path, root: &Path, exts: &[&str], out: &mut Vec<PathB
     }
 }
 
-fn load_merged_specs(root: &Path, cfg: &AssayConfig) -> (MergedSpec, usize) {
+fn load_merged_specs(root: &Path, cfg: &AssayConfig) -> (MergedSpec, usize, Vec<Finding>) {
     let spec_files = collect_spec_files(root);
     let Ok(guard) = RepoPathGuard::new(root, cfg.project.max_file_bytes) else {
-        return (MergedSpec::default(), 0);
+        return (MergedSpec::default(), 0, Vec::new());
     };
     let mut chunks = Vec::new();
+    let mut link_findings = Vec::new();
     for rel in &spec_files {
         let Ok(resolved) = guard.resolve(rel) else {
             continue;
@@ -397,17 +544,23 @@ fn load_merged_specs(root: &Path, cfg: &AssayConfig) -> (MergedSpec, usize) {
         let chunk = match ext.as_str() {
             "toml" => parse_toml_bytes(&bytes, &rel_str, &cfg.project.default_owner),
             "yaml" | "yml" => parse_yaml_bytes(&bytes, &rel_str, &cfg.project.default_owner),
-            "md" => parse_markdown_bytes(&bytes, &rel_str, &cfg.project.default_owner).chunk,
+            "md" => {
+                let md_out = parse_markdown_bytes(&bytes, &rel_str, &cfg.project.default_owner);
+                if cfg.lint.check_doc_links {
+                    link_findings.extend(md_out.link_findings);
+                }
+                md_out.chunk
+            }
             _ => continue,
         };
         chunks.push(chunk);
     }
-    (merge_chunks(chunks), spec_files.len())
+    (merge_chunks(chunks), spec_files.len(), link_findings)
 }
 
 fn tool_get_contract(config: &McpConfig, args: &Value) -> Value {
     let cfg = load_config(&config.root);
-    let (merged, _) = load_merged_specs(&config.root, &cfg);
+    let (merged, _, _) = load_merged_specs(&config.root, &cfg);
     let cursor = args
         .get("cursor")
         .and_then(Value::as_u64)
@@ -479,28 +632,100 @@ fn tool_get_contract(config: &McpConfig, args: &Value) -> Value {
 
 fn tool_check(config: &McpConfig) -> Value {
     let cfg = load_config(&config.root);
-    let (merged, spec_count) = load_merged_specs(&config.root, &cfg);
+    let (merged, spec_count, link_findings) = load_merged_specs(&config.root, &cfg);
     let mut findings = merged.findings;
+    findings.extend(link_findings);
 
+    if spec_count == 0 || merged.requirements.is_empty() {
+        findings.push(Finding {
+            code: ErrorCode::AsE004,
+            severity: Severity::Blocker,
+            rule_id: None,
+            message: "no active requirements found under specs/ (fail-closed)".to_owned(),
+            span: None,
+            repair_hint: None,
+            handoff_question: None,
+        });
+    }
+
+    let reqs: Vec<_> = merged.requirements.values().cloned().collect();
     let lock_path = config.root.join(&cfg.spec.lock_file);
     let mut tombstones = Vec::new();
+    let mut waivers = Vec::new();
     if lock_path.is_file() {
-        if let Ok(bytes) = fs::read(&lock_path) {
-            if let Ok(lock) = parse_lock_bytes(&bytes) {
+        match fs::read(&lock_path)
+            .ok()
+            .and_then(|bytes| parse_lock_bytes(&bytes).ok())
+        {
+            Some(lock) => {
                 findings.extend(verify_lock_integrity(&lock));
-                tombstones = lock.tombstones;
+                findings.extend(check_tombstone_reuse(&reqs, &lock.tombstones));
+                tombstones = lock.tombstones.clone();
+                waivers = lock.waivers.clone();
+
+                let config_hash = compute_config_hash(&cfg).ok();
+                if let Ok(head_lock) = compile_lock(LockInputs {
+                    requirements: reqs.clone(),
+                    wont_have: merged.wont_have.clone(),
+                    deferred: merged.deferred.clone(),
+                    tombstones: lock.tombstones.clone(),
+                    waivers: lock.waivers.clone(),
+                    config_excludes: cfg.spec.exclude.clone(),
+                    specignore_raw: fs::read_to_string(config.root.join(".specignore")).ok(),
+                    config_hash,
+                }) {
+                    let diff = diff_locks(&lock, &head_lock);
+                    let (relax_findings, _) = check_relaxations(&diff, false, None);
+                    findings.extend(relax_findings);
+                }
+            }
+            None => {
+                findings.push(Finding {
+                    code: ErrorCode::AsE012,
+                    severity: Severity::Blocker,
+                    rule_id: None,
+                    message: "failed to parse spec.lock.json".to_owned(),
+                    span: None,
+                    repair_hint: None,
+                    handoff_question: None,
+                });
             }
         }
+    } else if cfg.project.strict {
+        findings.push(Finding {
+            code: ErrorCode::AsE010,
+            severity: Severity::Blocker,
+            rule_id: None,
+            message: format!(
+                "lock file `{}` is missing in strict mode",
+                cfg.spec.lock_file
+            ),
+            span: None,
+            repair_hint: None,
+            handoff_question: None,
+        });
     }
 
     if let Ok(guard) = RepoPathGuard::new(&config.root, cfg.project.max_file_bytes) {
-        let src_files = collect_source_files(&config.root);
-        let cache = TraceCache::for_repo(&config.root);
-        let batch =
-            trace_files_resilient(&guard, &src_files, &TraceOptions::default(), Some(&cache));
+        if let Some(glossary_rel) = &cfg.spec.glossary_file {
+            if let Ok(raw) = guard.read_utf8(Path::new(glossary_rel)) {
+                if let Ok(glossary) = Glossary::from_toml_str(&raw) {
+                    findings.extend(glossary.check_drift(&reqs));
+                }
+            }
+        }
+        let src_files = collect_source_files(&config.root, &cfg);
+        // Never write `.assay/cache/` when MCP is read-only (`!allow_mutate`).
+        let cache = config
+            .allow_mutate
+            .then(|| TraceCache::for_repo(&config.root));
+        let trace_opts = trace_options_from_config(&cfg);
+        let batch = trace_files_resilient(&guard, &src_files, &trace_opts, cache.as_ref());
         findings.extend(batch.findings);
+        if cfg.trace.flag_untagged_public_symbols {
+            findings.extend(check_untagged_public_surface(&batch.results, true));
+        }
         let markers: Vec<_> = batch.results.into_iter().flat_map(|r| r.markers).collect();
-        let reqs: Vec<_> = merged.requirements.values().cloned().collect();
         findings.extend(check_trace_coverage_and_staleness(
             &reqs,
             &tombstones,
@@ -508,27 +733,32 @@ fn tool_check(config: &McpConfig) -> Value {
         ));
     }
 
-    let verdict = if findings.iter().any(|f| {
-        matches!(
-            f.severity,
-            assay_core::Severity::Blocker | assay_core::Severity::Drift
-        )
-    }) {
+    let today_utc = today_utc_date();
+    let waiver_eval = evaluate_waivers(&waivers, &findings, &today_utc);
+    let waiver_exit_override = waiver_eval.exit_code_override();
+    findings = waiver_eval.active_findings;
+
+    let verdict = if findings
+        .iter()
+        .any(|f| matches!(f.severity, Severity::Blocker | Severity::Drift))
+    {
         Verdict::Fail
-    } else if findings.iter().any(|f| {
-        matches!(
-            f.severity,
-            assay_core::Severity::Stale | assay_core::Severity::WeakEvidence
-        )
-    }) {
+    } else if findings
+        .iter()
+        .any(|f| matches!(f.severity, Severity::Stale | Severity::WeakEvidence))
+    {
         Verdict::Inconclusive
     } else {
         Verdict::Pass
     };
 
+    let exit_code = waiver_exit_override
+        .unwrap_or_else(|| verdict.to_exit_code())
+        .code();
+
     json!({
         "verdict": verdict,
-        "exit_code": verdict.to_exit_code().code(),
+        "exit_code": exit_code,
         "spec_files": spec_count,
         "requirements": merged.requirements.len(),
         "findings": findings
@@ -551,9 +781,13 @@ fn tool_trace(config: &McpConfig, args: &Value) -> Value {
     let Ok(guard) = RepoPathGuard::new(&config.root, cfg.project.max_file_bytes) else {
         return json!({ "error": "failed to initialize repository path guard" });
     };
-    let src_files = collect_source_files(&config.root);
-    let cache = TraceCache::for_repo(&config.root);
-    let batch = trace_files_resilient(&guard, &src_files, &TraceOptions::default(), Some(&cache));
+    let src_files = collect_source_files(&config.root, &cfg);
+    // Never write `.assay/cache/` when MCP is read-only (`!allow_mutate`).
+    let cache = config
+        .allow_mutate
+        .then(|| TraceCache::for_repo(&config.root));
+    let trace_opts = trace_options_from_config(&cfg);
+    let batch = trace_files_resilient(&guard, &src_files, &trace_opts, cache.as_ref());
     let results = batch.results;
 
     let mut markers = Vec::new();
@@ -594,7 +828,7 @@ fn tool_diff(config: &McpConfig) -> Value {
     let Ok(base_lock) = parse_lock_bytes(&bytes) else {
         return json!({ "error": "failed to parse spec.lock.json" });
     };
-    let (merged, _) = load_merged_specs(&config.root, &cfg);
+    let (merged, _, _) = load_merged_specs(&config.root, &cfg);
     let config_hash = compute_config_hash(&cfg).ok();
     let head_lock = match compile_lock(LockInputs {
         requirements: merged.requirements.into_values().collect(),
@@ -639,7 +873,7 @@ fn tool_explain_code(args: &Value) -> Value {
 
 fn tool_status(config: &McpConfig) -> Value {
     let cfg = load_config(&config.root);
-    let (merged, spec_count) = load_merged_specs(&config.root, &cfg);
+    let (merged, spec_count, _) = load_merged_specs(&config.root, &cfg);
     let lock_exists = config.root.join(&cfg.spec.lock_file).is_file();
     // Explicitly omit holdout paths, hashes, and canaries (`FORBID-010`).
     json!({

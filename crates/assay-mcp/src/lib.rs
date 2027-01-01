@@ -7,7 +7,7 @@ pub mod server;
 
 pub use server::{
     estimate_tokens, paginate_by_token_budget, serve_stdio, McpConfig, McpError,
-    DEFAULT_TOKEN_BUDGET, MCP_PROTOCOL_VERSION,
+    DEFAULT_TOKEN_BUDGET, MAX_MCP_LINE_BYTES, MCP_PROTOCOL_VERSION,
 };
 
 /// Returns the crate version string.
@@ -162,7 +162,22 @@ rationale = "Local-first tool."
         assert!(payload["markers"].as_array().unwrap().len() < 80);
         assert!(payload["next_cursor"].as_u64().is_some());
         assert!(payload["estimated_tokens"].as_u64().unwrap() <= 200);
+        // Read-only MCP must never create `.assay/cache/` on disk.
+        assert!(!dir.join(".assay").exists());
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_rejects_oversized_line_without_oom() {
+        let dir = unique_temp_dir("oversized");
+        let cfg = McpConfig::read_only(&dir);
+        let huge = format!("{}\n", "a".repeat(MAX_MCP_LINE_BYTES + 128));
+        let mut out = Vec::new();
+        serve_stdio(&cfg, Cursor::new(huge.as_bytes()), &mut out).unwrap();
+        let resp: serde_json::Value =
+            serde_json::from_str(std::str::from_utf8(&out).unwrap().trim()).unwrap();
+        assert_eq!(resp["error"]["code"], -32600);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -24,7 +24,8 @@ pub use migrate::{migrate_lock_str, parse_lock_bytes, parse_lock_str};
 pub use tamper::{check_relaxations, verify_lock_integrity};
 pub use tombstone::{check_tombstone_reuse, find_dropped_tombstones, merge_tombstones};
 pub use waiver::{
-    evaluate_waivers, is_valid_utc_date, is_waiver_expired, is_wildcard_scope, WaiverEvaluation,
+    evaluate_waivers, is_valid_utc_date, is_waiver_expired, is_wildcard_scope, today_utc_date,
+    WaiverEvaluation,
 };
 
 /// Returns the crate version string.

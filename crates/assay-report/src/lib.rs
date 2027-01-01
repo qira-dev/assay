@@ -19,7 +19,7 @@ use thiserror::Error;
 pub use html::{escape_html, render_html, MAX_FINDINGS_PER_GROUP};
 pub use json::render_canonical_json;
 pub use markdown::{escape_md_table_cell, render_markdown};
-pub use sarif::{render_sarif, utf8_col_to_utf16_col};
+pub use sarif::{percent_encode_uri, render_sarif, utf8_col_to_utf16_col};
 
 /// Current report schema version.
 pub const REPORT_SCHEMA_VERSION: &str = "1.0.0";
@@ -188,6 +188,10 @@ mod tests {
             9
         );
         assert!(!sarif_str.contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"));
+        assert_eq!(
+            percent_encode_uri("src/my module/file #1.rs"),
+            "src/my%20module/file%20%231.rs"
+        );
     }
 
     #[test]
