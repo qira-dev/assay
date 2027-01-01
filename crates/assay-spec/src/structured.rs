@@ -566,25 +566,76 @@ fn extract_requirement(item: &Value, file: &str, default_owner: &str, chunk: &mu
         .map(str::to_owned)
         .unwrap_or_else(|| default_owner.to_owned());
 
-    let kind = match obj.get("kind").and_then(Value::as_str) {
-        Some("forbid") => Disposition::Forbid,
-        Some("wont_have") => Disposition::WontHave,
-        Some("deferred") => Disposition::Deferred,
-        _ => Disposition::Required,
+    let kind = match obj.get("kind") {
+        None => Disposition::Required,
+        Some(v) => match v.as_str() {
+            Some("required") => Disposition::Required,
+            Some("forbid") => Disposition::Forbid,
+            Some("wont_have") => Disposition::WontHave,
+            Some("deferred") => Disposition::Deferred,
+            _ => {
+                chunk.findings.push(make_finding(
+                    ErrorCode::AsE004,
+                    Severity::Blocker,
+                    Some(id),
+                    format!(
+                        "unknown requirement kind `{v}` (expected: required, forbid, wont_have, deferred)"
+                    ),
+                    Some(file),
+                    1,
+                    1,
+                ));
+                return;
+            }
+        },
     };
 
-    let criticality = match obj.get("criticality").and_then(Value::as_str) {
-        Some("low") => Criticality::Low,
-        Some("critical") => Criticality::Critical,
-        _ => Criticality::Normal,
+    let criticality = match obj.get("criticality") {
+        None => Criticality::Normal,
+        Some(v) => match v.as_str() {
+            Some("low") => Criticality::Low,
+            Some("normal") => Criticality::Normal,
+            Some("critical") => Criticality::Critical,
+            _ => {
+                chunk.findings.push(make_finding(
+                    ErrorCode::AsE004,
+                    Severity::Blocker,
+                    Some(id),
+                    format!(
+                        "unknown requirement criticality `{v}` (expected: low, normal, critical)"
+                    ),
+                    Some(file),
+                    1,
+                    1,
+                ));
+                return;
+            }
+        },
     };
 
-    let lifecycle = match obj.get("lifecycle").and_then(Value::as_str) {
-        Some("draft") => Lifecycle::Draft,
-        Some("deprecated") => Lifecycle::Deprecated,
-        Some("superseded") => Lifecycle::Superseded,
-        Some("removed") => Lifecycle::Removed,
-        _ => Lifecycle::Active,
+    let lifecycle = match obj.get("lifecycle") {
+        None => Lifecycle::Active,
+        Some(v) => match v.as_str() {
+            Some("active") => Lifecycle::Active,
+            Some("draft") => Lifecycle::Draft,
+            Some("deprecated") => Lifecycle::Deprecated,
+            Some("superseded") => Lifecycle::Superseded,
+            Some("removed") => Lifecycle::Removed,
+            _ => {
+                chunk.findings.push(make_finding(
+                    ErrorCode::AsE004,
+                    Severity::Blocker,
+                    Some(id),
+                    format!(
+                        "unknown requirement lifecycle `{v}` (expected: active, draft, deprecated, superseded, removed)"
+                    ),
+                    Some(file),
+                    1,
+                    1,
+                ));
+                return;
+            }
+        },
     };
 
     let values: BTreeMap<String, Value> = obj

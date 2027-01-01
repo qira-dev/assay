@@ -7,8 +7,8 @@
 //! - Empty tree root: `SHA256("assay-empty-merkle-v1")`
 
 use assay_core::{
-    canonical_json, normalize_text, sha256_hex, Deferred, ErrorCode, NormalizeError, Requirement,
-    Tombstone, Waiver, WontHave,
+    canonical_json, normalize_text, sha256_hex, AssayConfig, Deferred, ErrorCode, NormalizeError,
+    Requirement, Tombstone, Waiver, WontHave,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -70,6 +70,9 @@ pub struct SpecLock {
     pub merkle_root: String,
     /// SHA-256 of the sorted union of `assay.toml exclude` and `.specignore` patterns (`B01_Q050`).
     pub excludes_hash: String,
+    /// Optional SHA-256 of security-relevant `assay.toml` settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_hash: Option<String>,
     /// Sorted deduplicated union of `assay.toml exclude` and `.specignore` patterns.
     #[serde(default)]
     pub excludes: Vec<String>,
@@ -107,6 +110,63 @@ pub struct LockInputs {
     pub config_excludes: Vec<String>,
     /// Optional raw contents of `.specignore`.
     pub specignore_raw: Option<String>,
+    /// Optional SHA-256 of security-relevant `assay.toml` settings.
+    pub config_hash: Option<String>,
+}
+
+/// Computes a deterministic SHA-256 hash over security-relevant `assay.toml` fields.
+///
+/// Any silent weakening of `project.strict`, `lint.ears`, `trace` markers/languages,
+/// `spec.sources`, `gates`, `holdout`, or `independence` changes this hash.
+pub fn compute_config_hash(cfg: &AssayConfig) -> Result<String, LockError> {
+    let mut sources = cfg.spec.sources.clone();
+    sources.sort();
+    sources.dedup();
+
+    let mut impl_markers = cfg.trace.impl_markers.clone();
+    impl_markers.sort();
+    impl_markers.dedup();
+
+    let mut verify_markers = cfg.trace.verify_markers.clone();
+    verify_markers.sort();
+    verify_markers.dedup();
+
+    let mut languages = cfg.trace.languages.clone();
+    languages.sort();
+    languages.dedup();
+
+    let security_view = serde_json::json!({
+        "project": {
+            "strict": cfg.project.strict,
+            "max_file_bytes": cfg.project.max_file_bytes,
+        },
+        "spec": {
+            "sources": sources,
+            "glossary_file": cfg.spec.glossary_file,
+        },
+        "trace": {
+            "impl_markers": impl_markers,
+            "verify_markers": verify_markers,
+            "languages": languages,
+            "flag_untagged_public_symbols": cfg.trace.flag_untagged_public_symbols,
+        },
+        "lint": {
+            "ears": cfg.lint.ears,
+            "check_units": cfg.lint.check_units,
+            "check_doc_links": cfg.lint.check_doc_links,
+        },
+        "gates": {
+            "allow_exec": cfg.gates.allow_exec,
+            "timeout_ms": cfg.gates.timeout_ms,
+            "max_output_bytes": cfg.gates.max_output_bytes,
+        },
+        "holdout": {
+            "max_attempts_per_task": cfg.holdout.max_attempts_per_task,
+        },
+        "independence": cfg.independence,
+    });
+    let canon = canonical_json(&security_view)?;
+    Ok(sha256_hex(canon.as_bytes()))
 }
 
 /// Computes the deterministic sorted union of `assay.toml exclude` and `.specignore` lines,
@@ -216,6 +276,9 @@ pub fn compute_lock_merkle_root(lock: &SpecLock) -> Result<String, LockError> {
     if !lock.excludes.is_empty() {
         leaves.push(tagged_leaf("excludes", &lock.excludes)?);
     }
+    if let Some(cfg_hash) = &lock.config_hash {
+        leaves.push(tagged_leaf("config_hash", cfg_hash)?);
+    }
 
     Ok(compute_merkle_root(&leaves))
 }
@@ -257,6 +320,7 @@ pub fn compile_lock(inputs: LockInputs) -> Result<SpecLock, LockError> {
         lock_schema_version: LOCK_SCHEMA_VERSION,
         merkle_root: String::new(),
         excludes_hash,
+        config_hash: inputs.config_hash,
         excludes,
         requirements,
         wont_have,

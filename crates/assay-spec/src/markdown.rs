@@ -62,23 +62,21 @@ pub fn parse_markdown_str(input: &str, file: &str, default_owner: &str) -> Markd
     let mut out = MarkdownParseOutput::default();
     let lines: Vec<&str> = input.lines().collect();
 
-    // First pass: collect heading anchors outside fenced blocks.
-    let mut in_fence = false;
-    let mut fence_marker = "";
+    // First pass: collect heading anchors outside fenced blocks (CommonMark fence-length matching).
+    let mut open_fence: Option<FenceMarker> = None;
     for line in &lines {
         let trimmed = line.trim_start();
-        if let Some(marker) = fence_delim(trimmed) {
-            if !in_fence {
-                in_fence = true;
-                fence_marker = marker;
-                continue;
-            } else if trimmed.starts_with(fence_marker) {
-                in_fence = false;
-                fence_marker = "";
-                continue;
+        if let Some(fence) = open_fence {
+            if is_closing_fence(trimmed, fence) {
+                open_fence = None;
             }
+            continue;
         }
-        if !in_fence && trimmed.starts_with('#') {
+        if let Some((fence, _)) = parse_opening_fence(trimmed) {
+            open_fence = Some(fence);
+            continue;
+        }
+        if trimmed.starts_with('#') {
             let title = trimmed.trim_start_matches('#').trim();
             if !title.is_empty() {
                 out.anchors.insert(slugify(title));
@@ -95,10 +93,9 @@ pub fn parse_markdown_str(input: &str, file: &str, default_owner: &str) -> Markd
         let line = lines[idx];
         let trimmed = line.trim_start();
 
-        // Fenced code block handling.
-        if let Some(marker) = fence_delim(trimmed) {
+        // Fenced code block handling (CommonMark fence char + length matching).
+        if let Some((fence, info)) = parse_opening_fence(trimmed) {
             table_header = None;
-            let info = trimmed[marker.len()..].trim();
             let is_assay = info.starts_with("assay");
             let is_yaml = info.contains("yaml") || info.contains("yml");
             let start_line = idx + 1;
@@ -107,7 +104,7 @@ pub fn parse_markdown_str(input: &str, file: &str, default_owner: &str) -> Markd
             let mut closed = false;
             while idx < lines.len() {
                 let fl = lines[idx];
-                if fl.trim_start().starts_with(marker) {
+                if is_closing_fence(fl.trim_start(), fence) {
                     closed = true;
                     idx += 1;
                     break;
@@ -116,28 +113,34 @@ pub fn parse_markdown_str(input: &str, file: &str, default_owner: &str) -> Markd
                 body.push('\n');
                 idx += 1;
             }
-            if is_assay {
-                if !closed {
-                    out.chunk.findings.push(make_finding(
-                        ErrorCode::AsE004,
-                        Severity::Blocker,
-                        None,
-                        "unclosed fenced ```assay block".to_owned(),
-                        Some(file),
-                        start_line,
-                        1,
-                    ));
+            if !closed {
+                let msg = if is_assay {
+                    "unclosed fenced ```assay block".to_owned()
                 } else {
-                    let parsed = if is_yaml {
-                        parse_yaml_str(&body, file, default_owner)
-                    } else {
-                        parse_toml_str(&body, file, default_owner)
-                    };
-                    out.chunk.requirements.extend(parsed.requirements);
-                    out.chunk.wont_have.extend(parsed.wont_have);
-                    out.chunk.deferred.extend(parsed.deferred);
-                    out.chunk.findings.extend(parsed.findings);
-                }
+                    format!(
+                        "unclosed fenced code block (`{}` opened at line {start_line}); downstream specs could be hidden",
+                        std::iter::repeat_n(fence.ch, fence.len).collect::<String>()
+                    )
+                };
+                out.chunk.findings.push(make_finding(
+                    ErrorCode::AsE004,
+                    Severity::Blocker,
+                    None,
+                    msg,
+                    Some(file),
+                    start_line,
+                    1,
+                ));
+            } else if is_assay {
+                let parsed = if is_yaml {
+                    parse_yaml_str(&body, file, default_owner)
+                } else {
+                    parse_toml_str(&body, file, default_owner)
+                };
+                out.chunk.requirements.extend(parsed.requirements);
+                out.chunk.wont_have.extend(parsed.wont_have);
+                out.chunk.deferred.extend(parsed.deferred);
+                out.chunk.findings.extend(parsed.findings);
             }
             continue;
         }
@@ -247,14 +250,32 @@ pub fn parse_markdown_str(input: &str, file: &str, default_owner: &str) -> Markd
     out
 }
 
-fn fence_delim(trimmed: &str) -> Option<&'static str> {
-    if trimmed.starts_with("```") {
-        Some("```")
-    } else if trimmed.starts_with("~~~") {
-        Some("~~~")
-    } else {
-        None
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FenceMarker {
+    ch: char,
+    len: usize,
+}
+
+fn parse_opening_fence(trimmed: &str) -> Option<(FenceMarker, &str)> {
+    let first = trimmed.chars().next()?;
+    if first != '`' && first != '~' {
+        return None;
     }
+    let len = trimmed.bytes().take_while(|&b| b == first as u8).count();
+    if len < 3 {
+        return None;
+    }
+    let rest = &trimmed[len..];
+    // Per CommonMark, backtick fence info strings may not contain backticks.
+    if first == '`' && rest.contains('`') {
+        return None;
+    }
+    Some((FenceMarker { ch: first, len }, rest.trim()))
+}
+
+fn is_closing_fence(trimmed: &str, open: FenceMarker) -> bool {
+    let count = trimmed.bytes().take_while(|&b| b == open.ch as u8).count();
+    count >= open.len && trimmed[count..].trim().is_empty()
 }
 
 fn split_table_row(row: &str) -> Vec<String> {
@@ -318,27 +339,63 @@ fn extract_table_requirement(
         .filter(|s| !s.is_empty())
         .cloned()
         .unwrap_or_else(|| default_owner.to_owned());
-    let criticality = headers
+    let criticality = match headers
         .iter()
         .position(|h| h == "criticality")
         .and_then(|i| cells.get(i))
-        .map(|s| match s.to_ascii_lowercase().as_str() {
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        None => Criticality::Normal,
+        Some(raw) => match raw.to_ascii_lowercase().as_str() {
             "critical" => Criticality::Critical,
+            "normal" => Criticality::Normal,
             "low" => Criticality::Low,
-            _ => Criticality::Normal,
-        })
-        .unwrap_or(Criticality::Normal);
-    let kind = headers
+            _ => {
+                chunk.findings.push(make_finding(
+                    ErrorCode::AsE004,
+                    Severity::Blocker,
+                    Some(id),
+                    format!(
+                        "unknown requirement criticality `{raw}` in Markdown table (expected: critical, normal, low)"
+                    ),
+                    Some(file),
+                    1,
+                    1,
+                ));
+                return;
+            }
+        },
+    };
+    let kind = match headers
         .iter()
         .position(|h| h == "kind" || h == "disposition")
         .and_then(|i| cells.get(i))
-        .map(|s| match s.to_ascii_lowercase().as_str() {
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        None => Disposition::Required,
+        Some(raw) => match raw.to_ascii_lowercase().as_str() {
+            "required" => Disposition::Required,
             "forbid" => Disposition::Forbid,
             "wont_have" => Disposition::WontHave,
             "deferred" => Disposition::Deferred,
-            _ => Disposition::Required,
-        })
-        .unwrap_or(Disposition::Required);
+            _ => {
+                chunk.findings.push(make_finding(
+                    ErrorCode::AsE004,
+                    Severity::Blocker,
+                    Some(id),
+                    format!(
+                        "unknown requirement kind `{raw}` in Markdown table (expected: required, forbid, wont_have, deferred)"
+                    ),
+                    Some(file),
+                    1,
+                    1,
+                ));
+                return;
+            }
+        },
+    };
 
     chunk.requirements.push(Requirement {
         id,
@@ -373,15 +430,23 @@ fn strip_gwt_prefix<'a>(s: &'a str, keyword: &str) -> Option<&'a str> {
     None
 }
 
-/// Converts a Markdown heading into a lowercase hyphenated slug matching common anchor conventions.
+/// Converts a Markdown heading into a lowercase hyphenated slug matching GitHub-style Unicode anchors.
+///
+/// Preserves Unicode letters, digits, and combining marks (including Bengali/Indic vowel signs)
+/// while collapsing whitespace and separators into single hyphens.
 pub fn slugify(heading: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
-    for ch in heading.trim().to_ascii_lowercase().chars() {
-        if ch.is_ascii_alphanumeric() {
+    for ch in heading.trim().to_lowercase().chars() {
+        if ch.is_alphanumeric()
+            || (!ch.is_ascii()
+                && !ch.is_whitespace()
+                && !ch.is_control()
+                && !matches!(ch, '—' | '–' | '“' | '”' | '‘' | '’' | '…' | '।'))
+        {
             out.push(ch);
             prev_dash = false;
-        } else if (ch == ' ' || ch == '-' || ch == '_') && !prev_dash && !out.is_empty() {
+        } else if (ch.is_whitespace() || ch == '-' || ch == '_') && !prev_dash && !out.is_empty() {
             out.push('-');
             prev_dash = true;
         }

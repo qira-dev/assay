@@ -1,51 +1,66 @@
 //! Crash-safe atomic lock writes (`same_parent_dir`, `0600` on Unix, `sync_all`, rename, parent `fsync`)
-//! and RAII advisory lockfile for concurrent `assay lock` runs.
+//! and OS-level RAII advisory lockfile (`File::try_lock`) for concurrent `assay lock` runs.
 
 use crate::lock::LockError;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// RAII advisory lockfile guard preventing concurrent `assay lock` writes.
+/// RAII OS-level advisory lockfile guard preventing concurrent `assay lock` writes
+/// without deadlocking on stale lockfiles left behind by `SIGKILL`/crashes.
 #[derive(Debug)]
 pub struct AdvisoryLockGuard {
     lock_path: PathBuf,
+    file: Option<File>,
 }
 
 impl AdvisoryLockGuard {
-    /// Acquires an exclusive advisory lockfile `<target>.lock` using atomic `create_new`.
+    /// Acquires an exclusive non-blocking OS-level lock on `<target>.lock` using `File::try_lock`.
     pub fn acquire(target: &Path) -> Result<Self, LockError> {
         let mut lock_os = target.as_os_str().to_os_string();
         lock_os.push(".lock");
         let lock_path = PathBuf::from(lock_os);
 
         let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
+        opts.read(true).write(true).create(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
 
-        let mut f = opts.open(&lock_path).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                LockError::LockContention {
+        let mut file = opts.open(&lock_path).map_err(|e| LockError::Io {
+            path: lock_path.display().to_string(),
+            source: e,
+        })?;
+
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                return Err(LockError::LockContention {
                     path: lock_path.display().to_string(),
-                }
-            } else {
-                LockError::Io {
+                });
+            }
+            Err(TryLockError::Error(e)) => {
+                return Err(LockError::Io {
                     path: lock_path.display().to_string(),
                     source: e,
-                }
+                });
             }
-        })?;
-        let _ = writeln!(f, "pid={}", std::process::id());
-        let _ = f.sync_all();
+        }
 
-        Ok(Self { lock_path })
+        let _ = file.set_len(0);
+        let _ = file.seek(SeekFrom::Start(0));
+        let _ = writeln!(file, "pid={}", std::process::id());
+        let _ = file.sync_all();
+
+        Ok(Self {
+            lock_path,
+            file: Some(file),
+        })
     }
 
     /// Returns the path of the held lockfile.
@@ -56,6 +71,10 @@ impl AdvisoryLockGuard {
 
 impl Drop for AdvisoryLockGuard {
     fn drop(&mut self) {
+        if let Some(file) = self.file.take() {
+            let _ = file.unlock();
+            drop(file);
+        }
         let _ = fs::remove_file(&self.lock_path);
     }
 }

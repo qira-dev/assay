@@ -74,7 +74,8 @@ pub fn check_relaxations(
         if entry.kind != ChangeKind::SecurityDowngrade {
             continue;
         }
-        let is_exclude = entry.rule_id.is_none() && diff.excludes_changed;
+        let is_exclude =
+            entry.rule_id.is_none() && diff.excludes_changed && entry.summary.contains("exclude");
         let code = if is_exclude {
             ErrorCode::AsE014
         } else {

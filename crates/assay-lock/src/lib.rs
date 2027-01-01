@@ -16,8 +16,9 @@ pub mod waiver;
 pub use atomic::{is_orphan_tmp, write_atomic, AdvisoryLockGuard};
 pub use diff::{diff_locks, ChangeKind, LockDiff, LockDiffEntry};
 pub use lock::{
-    compile_lock, compute_excludes_union, compute_lock_merkle_root, compute_merkle_root,
-    hash_excludes_list, LockError, LockInputs, SpecLock, EMPTY_MERKLE_DOMAIN, LOCK_SCHEMA_VERSION,
+    compile_lock, compute_config_hash, compute_excludes_union, compute_lock_merkle_root,
+    compute_merkle_root, hash_excludes_list, LockError, LockInputs, SpecLock, EMPTY_MERKLE_DOMAIN,
+    LOCK_SCHEMA_VERSION,
 };
 pub use migrate::{migrate_lock_str, parse_lock_bytes, parse_lock_str};
 pub use tamper::{check_relaxations, verify_lock_integrity};
@@ -324,6 +325,100 @@ mod tests {
         assert_eq!(loaded.merkle_root, lock.merkle_root);
         assert!(verify_lock_integrity(&loaded).is_empty());
 
+        // Stale lockfile left behind after a crash must NOT deadlock future acquisitions.
+        let stale_lock = dir.join("spec.lock.json.lock");
+        fs::write(&stale_lock, b"pid=999999\n").unwrap();
+        {
+            let recovered = AdvisoryLockGuard::acquire(&target).unwrap();
+            assert!(AdvisoryLockGuard::acquire(&target).is_err());
+            assert!(recovered.path().exists());
+        }
+
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_hash_lifecycle_gate_removal_and_waiver_scope_hardening() {
+        use assay_core::AssayConfig;
+
+        let mut cfg_strict = AssayConfig::default();
+        cfg_strict.project.strict = true;
+        let mut cfg_relaxed = cfg_strict.clone();
+        cfg_relaxed.project.strict = false;
+
+        let mut req_base = sample_req(
+            "SEC-010",
+            Disposition::Required,
+            Criticality::Critical,
+            "Must run unit gate.",
+        );
+        req_base.gate_ids = vec!["unit".to_owned()];
+
+        let mut req_head = req_base.clone();
+        req_head.lifecycle = Lifecycle::Draft;
+        req_head.gate_ids.clear();
+
+        let base = compile_lock(LockInputs {
+            requirements: vec![req_base],
+            config_hash: Some(compute_config_hash(&cfg_strict).unwrap()),
+            ..Default::default()
+        })
+        .unwrap();
+        let head = compile_lock(LockInputs {
+            requirements: vec![req_head],
+            config_hash: Some(compute_config_hash(&cfg_relaxed).unwrap()),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let diff = diff_locks(&base, &head);
+        assert!(diff.config_changed);
+        assert!(diff
+            .entries
+            .iter()
+            .any(|e| e.kind == ChangeKind::SecurityDowngrade && e.rule_id.is_none()));
+        assert!(diff
+            .entries
+            .iter()
+            .any(|e| e.kind == ChangeKind::SecurityDowngrade
+                && e.rule_id.as_ref().map(RequirementId::as_str) == Some("SEC-010")));
+
+        // Repo-root / traversal / glob scopes must be rejected.
+        assert!(is_wildcard_scope("."));
+        assert!(is_wildcard_scope("./"));
+        assert!(is_wildcard_scope("/"));
+        assert!(is_wildcard_scope("src/../secret.rs"));
+        assert!(is_wildcard_scope("src/?.rs"));
+        assert!(!is_wildcard_scope("crates/assay-core/src/lib.rs"));
+
+        // Security findings like AS-E040 cannot be waived even with a valid scoped waiver.
+        let id = RequirementId::parse("SEC-010").unwrap();
+        let escape_finding = Finding {
+            code: ErrorCode::AsE040,
+            severity: Severity::Blocker,
+            rule_id: Some(id.clone()),
+            message: "symlink escape".to_owned(),
+            span: Some(SourceSpan {
+                file: "crates/assay-core/src/lib.rs".to_owned(),
+                byte_start: 0,
+                byte_end: 1,
+                line: 1,
+                column: 1,
+            }),
+            repair_hint: None,
+            handoff_question: None,
+        };
+        let valid_waiver = Waiver {
+            id: "WV-099".to_owned(),
+            rule_id: id,
+            scope: "crates/assay-core/src/lib.rs".to_owned(),
+            reason: "approved exception".to_owned(),
+            approver: "@lead".to_owned(),
+            expires_at: "2027-12-31".to_owned(),
+            sha256: "abc".to_owned(),
+        };
+        let eval = evaluate_waivers(&[valid_waiver], &[escape_finding], "2027-01-01");
+        assert!(eval.waived_findings.is_empty());
+        assert_eq!(eval.active_findings.len(), 1);
     }
 }

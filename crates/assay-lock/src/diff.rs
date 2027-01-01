@@ -2,7 +2,7 @@
 
 use crate::lock::SpecLock;
 use crate::tombstone::find_dropped_tombstones;
-use assay_core::{Criticality, Disposition, Requirement, RequirementId};
+use assay_core::{Criticality, Disposition, Lifecycle, Requirement, RequirementId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,6 +38,9 @@ pub struct LockDiff {
     pub entries: Vec<LockDiffEntry>,
     /// True when the union of `assay.toml exclude` and `.specignore` changed.
     pub excludes_changed: bool,
+    /// True when the security-relevant `assay.toml` config hash changed.
+    #[serde(default)]
+    pub config_changed: bool,
     /// Tombstones present in `base` that were removed in `head`.
     pub tombstones_dropped: Vec<RequirementId>,
 }
@@ -113,6 +116,16 @@ pub fn diff_locks(base: &SpecLock, head: &SpecLock) -> LockDiff {
         });
     }
 
+    // Check security-relevant assay.toml config hash change.
+    if base.config_hash != head.config_hash {
+        diff.config_changed = true;
+        diff.entries.push(LockDiffEntry {
+            rule_id: None,
+            kind: ChangeKind::SecurityDowngrade,
+            summary: "security-relevant assay.toml config hash changed".to_owned(),
+        });
+    }
+
     diff
 }
 
@@ -138,7 +151,57 @@ fn classify_modified(b: &Requirement, h: &Requirement, entries: &mut Vec<LockDif
         return;
     }
 
-    if b.statement_sha256 != h.statement_sha256 || b.values != h.values {
+    if b.lifecycle == Lifecycle::Active && h.lifecycle != Lifecycle::Active {
+        let kind = if b.kind == Disposition::Forbid || b.criticality == Criticality::Critical {
+            ChangeKind::SecurityDowngrade
+        } else {
+            ChangeKind::Breaking
+        };
+        entries.push(LockDiffEntry {
+            rule_id: Some(b.id.clone()),
+            kind,
+            summary: format!(
+                "lifecycle of `{}` changed from active to {:?}",
+                b.id, h.lifecycle
+            ),
+        });
+        return;
+    }
+
+    if b.kind == Disposition::Required
+        && matches!(h.kind, Disposition::WontHave | Disposition::Deferred)
+    {
+        let kind = if b.criticality == Criticality::Critical {
+            ChangeKind::SecurityDowngrade
+        } else {
+            ChangeKind::Breaking
+        };
+        entries.push(LockDiffEntry {
+            rule_id: Some(b.id.clone()),
+            kind,
+            summary: format!("required rule `{}` was relaxed to `{:?}`", b.id, h.kind),
+        });
+        return;
+    }
+
+    let base_gates: BTreeSet<&str> = b.gate_ids.iter().map(String::as_str).collect();
+    let head_gates: BTreeSet<&str> = h.gate_ids.iter().map(String::as_str).collect();
+    if !base_gates.is_subset(&head_gates) {
+        let kind = if b.kind == Disposition::Forbid || b.criticality == Criticality::Critical {
+            ChangeKind::SecurityDowngrade
+        } else {
+            ChangeKind::Breaking
+        };
+        entries.push(LockDiffEntry {
+            rule_id: Some(b.id.clone()),
+            kind,
+            summary: format!("required gate(s) removed from `{}`", b.id),
+        });
+        return;
+    }
+
+    if b.statement_sha256 != h.statement_sha256 || b.values != h.values || base_gates != head_gates
+    {
         let kind = if b.kind == Disposition::Forbid {
             ChangeKind::SecurityDowngrade
         } else if b.criticality == Criticality::Critical {
@@ -149,7 +212,10 @@ fn classify_modified(b: &Requirement, h: &Requirement, entries: &mut Vec<LockDif
         entries.push(LockDiffEntry {
             rule_id: Some(b.id.clone()),
             kind,
-            summary: format!("contract statement or values changed for `{}`", b.id),
+            summary: format!(
+                "contract statement, values, or gates changed for `{}`",
+                b.id
+            ),
         });
         return;
     }

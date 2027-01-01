@@ -19,9 +19,9 @@ use assay_gate::{
     verify_offline_bundle, ArtifactAuditSpec, GateSpec, GitDiffOutcome, GitDiffRequest,
 };
 use assay_lock::{
-    check_relaxations, check_tombstone_reuse, compile_lock, diff_locks, evaluate_waivers,
-    migrate_lock_str, parse_lock_bytes, verify_lock_integrity, write_atomic, AdvisoryLockGuard,
-    LockInputs,
+    check_relaxations, check_tombstone_reuse, compile_lock, compute_config_hash, diff_locks,
+    evaluate_waivers, migrate_lock_str, parse_lock_bytes, verify_lock_integrity, write_atomic,
+    AdvisoryLockGuard, LockInputs,
 };
 use assay_mcp::{serve_stdio, McpConfig};
 use assay_report::{
@@ -617,6 +617,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                     false,
                 );
             }
+            let config_hash = compute_config_hash(&cfg).ok();
             let lock = match compile_lock(LockInputs {
                 requirements: merged.requirements.into_values().collect(),
                 wont_have: merged.wont_have,
@@ -625,6 +626,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                 waivers: Vec::new(),
                 config_excludes: cfg.spec.exclude,
                 specignore_raw: fs::read_to_string(root.join(".specignore")).ok(),
+                config_hash,
             }) {
                 Ok(l) => l,
                 Err(e) => {
@@ -785,6 +787,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                     )
                 }
             };
+            let config_hash = compute_config_hash(&cfg).ok();
             let head_lock = match compile_lock(LockInputs {
                 requirements: merged.requirements.into_values().collect(),
                 wont_have: merged.wont_have,
@@ -793,6 +796,7 @@ fn execute(cli: Cli, cancel: &AtomicBool) -> (AssayExitCode, String, bool) {
                 waivers: base_lock.waivers.clone(),
                 config_excludes: cfg.spec.exclude,
                 specignore_raw: fs::read_to_string(root.join(".specignore")).ok(),
+                config_hash,
             }) {
                 Ok(l) => l,
                 Err(e) => {
@@ -1329,12 +1333,12 @@ mod tests {
 
         fs::write(
             dir.join("specs/a.toml"),
-            "[[requirements]]\nid = \"DUP-001\"\ntitle = \"First\"\nstatement = \"The system shall do X.\"\nkind = \"functional\"\nseverity = \"error\"\n",
+            "[[requirements]]\nid = \"DUP-001\"\ntitle = \"First\"\nstatement = \"The system shall do X.\"\nkind = \"required\"\ncriticality = \"normal\"\n",
         )
         .unwrap();
         fs::write(
             dir.join("specs/b.toml"),
-            "[[requirements]]\nid = \"DUP-001\"\ntitle = \"Second\"\nstatement = \"The system shall do Y.\"\nkind = \"functional\"\nseverity = \"error\"\n",
+            "[[requirements]]\nid = \"DUP-001\"\ntitle = \"Second\"\nstatement = \"The system shall do Y.\"\nkind = \"required\"\ncriticality = \"normal\"\n",
         )
         .unwrap();
 

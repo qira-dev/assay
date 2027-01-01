@@ -11,7 +11,10 @@
 use assay_core::{
     discover_config, redact_secrets, AssayConfig, Disposition, ErrorCode, RepoPathGuard, Verdict,
 };
-use assay_lock::{compile_lock, diff_locks, parse_lock_bytes, verify_lock_integrity, LockInputs};
+use assay_lock::{
+    compile_lock, compute_config_hash, diff_locks, parse_lock_bytes, verify_lock_integrity,
+    LockInputs,
+};
 use assay_spec::{
     merge_chunks, parse_markdown_bytes, parse_toml_bytes, parse_yaml_bytes, MergedSpec,
 };
@@ -592,6 +595,7 @@ fn tool_diff(config: &McpConfig) -> Value {
         return json!({ "error": "failed to parse spec.lock.json" });
     };
     let (merged, _) = load_merged_specs(&config.root, &cfg);
+    let config_hash = compute_config_hash(&cfg).ok();
     let head_lock = match compile_lock(LockInputs {
         requirements: merged.requirements.into_values().collect(),
         wont_have: merged.wont_have,
@@ -600,6 +604,7 @@ fn tool_diff(config: &McpConfig) -> Value {
         waivers: base_lock.waivers.clone(),
         config_excludes: cfg.spec.exclude,
         specignore_raw: fs::read_to_string(config.root.join(".specignore")).ok(),
+        config_hash,
     }) {
         Ok(l) => l,
         Err(e) => return json!({ "error": format!("failed to compile head lock: {e}") }),

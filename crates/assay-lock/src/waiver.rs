@@ -60,10 +60,41 @@ pub fn is_valid_utc_date(date: &str) -> bool {
     day <= max_day
 }
 
-/// Returns `true` if the waiver scope is a forbidden wildcard (`WH-010`).
+/// Normalizes a relative scope/file path for deterministic waiver matching.
+fn normalize_scope_path(raw: &str) -> String {
+    let mut s = raw.trim().replace('\\', "/");
+    while let Some(stripped) = s.strip_prefix("./") {
+        s = stripped.to_owned();
+    }
+    while s.len() > 1 && s.ends_with('/') {
+        s.pop();
+    }
+    s
+}
+
+/// Returns `true` if the waiver scope is a forbidden wildcard, repo-wide root, or traversal (`WH-010`).
 pub fn is_wildcard_scope(scope: &str) -> bool {
     let s = scope.trim();
-    s.is_empty() || s == "*" || s == "**" || s.eq_ignore_ascii_case("all") || s.contains('*')
+    if s.is_empty()
+        || s == "*"
+        || s == "**"
+        || s == "."
+        || s == "./"
+        || s == "/"
+        || s == "\\"
+        || s.eq_ignore_ascii_case("all")
+        || s.contains('*')
+        || s.contains('?')
+        || s.contains('[')
+        || s.contains(']')
+    {
+        return true;
+    }
+    let norm = normalize_scope_path(s);
+    if norm.is_empty() || norm == "." || norm == "/" || norm.starts_with('/') {
+        return true;
+    }
+    norm.split('/').any(|seg| seg == "..")
 }
 
 /// Returns `true` when `today_utc > waiver.expires_at` (both validated `YYYY-MM-DD`).
@@ -74,20 +105,36 @@ pub fn is_waiver_expired(waiver: &Waiver, today_utc: &str) -> bool {
     today_utc > waiver.expires_at.as_str()
 }
 
+/// Returns `true` for security/integrity error codes that can never be waived.
+fn is_unwaivable_code(code: ErrorCode) -> bool {
+    matches!(
+        code,
+        ErrorCode::AsE010
+            | ErrorCode::AsE011
+            | ErrorCode::AsE012
+            | ErrorCode::AsE013
+            | ErrorCode::AsE014
+            | ErrorCode::AsE036
+            | ErrorCode::AsE040
+            | ErrorCode::AsE041
+            | ErrorCode::AsE044
+    )
+}
+
 /// Evaluates waivers against `findings` on `today_utc` (`YYYY-MM-DD`).
 ///
 /// Locked rules:
-/// - Wildcard scopes are rejected (`WH-010`, `AS-E013`).
+/// - Wildcard, repo-root, traversal, or incomplete waivers are rejected (`WH-010`, `AS-E013`).
 /// - Expired waivers emit `AS-E036` (`EXIT_USAGE_OR_WAIVER = 4`, `B01_Q045`) **and** leave
 ///   the underlying unwaived rule finding intact (`both_expired_and_rule`, `B04_Q098`).
-/// - `FORBID` violations (`AS-E044`) can never be waived (`WH-010`).
+/// - `FORBID` (`AS-E044`) and lock/security/tamper findings can never be waived (`WH-010`).
 pub fn evaluate_waivers(
     waivers: &[Waiver],
     findings: &[Finding],
     today_utc: &str,
 ) -> WaiverEvaluation {
     let mut eval = WaiverEvaluation::default();
-    let mut valid_waivers: Vec<&Waiver> = Vec::new();
+    let mut valid_waivers: Vec<(&Waiver, String)> = Vec::new();
 
     for w in waivers {
         if is_wildcard_scope(&w.scope) {
@@ -97,8 +144,24 @@ pub fn evaluate_waivers(
                 severity: Severity::Blocker,
                 rule_id: Some(w.rule_id.clone()),
                 message: format!(
-                    "waiver `{}` uses forbidden wildcard/empty scope `{}`",
+                    "waiver `{}` uses forbidden wildcard/root/traversal scope `{}`",
                     w.id, w.scope
+                ),
+                span: None,
+                repair_hint: None,
+                handoff_question: None,
+            });
+            continue;
+        }
+        if w.reason.trim().is_empty() || w.approver.trim().is_empty() {
+            eval.has_invalid_waiver = true;
+            eval.active_findings.push(Finding {
+                code: ErrorCode::AsE013,
+                severity: Severity::Blocker,
+                rule_id: Some(w.rule_id.clone()),
+                message: format!(
+                    "waiver `{}` must specify non-empty reason and approver",
+                    w.id
                 ),
                 span: None,
                 repair_hint: None,
@@ -122,20 +185,23 @@ pub fn evaluate_waivers(
             });
             continue;
         }
-        valid_waivers.push(w);
+        valid_waivers.push((w, normalize_scope_path(&w.scope)));
     }
 
     for f in findings {
-        if f.code == ErrorCode::AsE044 {
+        if is_unwaivable_code(f.code) {
             eval.active_findings.push(f.clone());
             continue;
         }
-        let matched = valid_waivers.iter().any(|w| {
+        let matched = valid_waivers.iter().any(|(w, norm_scope)| {
             let rule_ok = f.rule_id.as_ref() == Some(&w.rule_id);
             let scope_ok = f
                 .span
                 .as_ref()
-                .map(|s| s.file == w.scope || s.file.starts_with(&format!("{}/", w.scope)))
+                .map(|s| {
+                    let norm_file = normalize_scope_path(&s.file);
+                    norm_file == *norm_scope || norm_file.starts_with(&format!("{norm_scope}/"))
+                })
                 .unwrap_or(true);
             rule_ok && scope_ok
         });

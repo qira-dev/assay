@@ -106,6 +106,17 @@ fn push_finding(merged: &mut MergedSpec, finding: Finding) {
         merged.findings.push(finding);
     } else {
         merged.truncated = true;
+        // Never allow non-blocker diagnostics to crowd out a Blocker finding.
+        if finding.severity == Severity::Blocker {
+            if let Some(evict_idx) = merged
+                .findings
+                .iter()
+                .rposition(|f| f.severity != Severity::Blocker)
+            {
+                merged.findings.remove(evict_idx);
+                merged.findings.push(finding);
+            }
+        }
     }
 }
 
@@ -358,5 +369,92 @@ timeout = "30s"
         let evil = "requirements:\n  - id: SEC\u{200B}-001\n    statement: \"ok \u{202E}txt\"\n";
         let res = parse_yaml_str(evil, "bidi.yaml", "@sec");
         assert!(res.findings.iter().any(|f| f.code == ErrorCode::AsE003));
+    }
+
+    #[test]
+    fn markdown_matches_commonmark_fence_lengths_blocks_unclosed_and_slugifies_bengali() {
+        // Four-backtick outer fence containing a 3-backtick line must stay closed properly.
+        let nested = "\
+# নিরাপত্তা নীতি
+See [policy](#নিরাপত্তা-নীতি).
+
+````markdown
+```text
+| ID | Statement |
+| FAKE-001 | Ignored inside 4-backtick fence |
+```
+````
+
+```assay toml
+[[requirements]]
+id = \"UNI-001\"
+statement = \"The engine shall preserve Unicode anchors.\"
+```
+";
+        let out = parse_markdown_str(nested, "specs/uni.md", "@team");
+        assert!(out.chunk.findings.is_empty(), "{:?}", out.chunk.findings);
+        assert!(out.link_findings.is_empty(), "{:?}", out.link_findings);
+        assert!(out.anchors.contains("নিরাপত্তা-নীতি"));
+        assert_eq!(out.chunk.requirements.len(), 1);
+        assert_eq!(out.chunk.requirements[0].id.as_str(), "UNI-001");
+
+        // Unclosed non-assay fence must emit a hard AS-E004 Blocker.
+        let unclosed_non_assay = "# Title\n```rust\nfn oops() {}\n";
+        let out_unclosed = parse_markdown_str(unclosed_non_assay, "specs/bad.md", "@team");
+        assert!(out_unclosed
+            .chunk
+            .findings
+            .iter()
+            .any(|f| f.code == ErrorCode::AsE004 && f.severity == Severity::Blocker));
+    }
+
+    #[test]
+    fn structured_rejects_unknown_enums_and_merge_preserves_blockers_behind_max_errors() {
+        let bad_enum = r#"
+[[requirements]]
+id = "SEC-009"
+kind = "forbidd"
+statement = "Typo in kind must fail closed."
+"#;
+        let parsed = parse_toml_str(bad_enum, "specs/bad.toml", "@sec");
+        assert!(parsed.requirements.is_empty());
+        assert!(parsed
+            .findings
+            .iter()
+            .any(|f| f.code == ErrorCode::AsE004 && f.severity == Severity::Blocker));
+
+        // 105 Info findings followed by 1 Blocker must preserve the Blocker.
+        let mut chunks = Vec::new();
+        for i in 0..105 {
+            let mut c = ParsedSpecChunk::default();
+            c.findings.push(make_finding(
+                ErrorCode::AsE025,
+                Severity::Info,
+                None,
+                format!("info {i}"),
+                Some("x.toml"),
+                i + 1,
+                1,
+            ));
+            chunks.push(c);
+        }
+        let mut blocker_chunk = ParsedSpecChunk::default();
+        blocker_chunk.findings.push(make_finding(
+            ErrorCode::AsE004,
+            Severity::Blocker,
+            None,
+            "critical parse error".to_owned(),
+            Some("x.toml"),
+            200,
+            1,
+        ));
+        chunks.push(blocker_chunk);
+
+        let merged = merge_chunks(chunks);
+        assert!(merged.truncated);
+        assert!(merged
+            .findings
+            .iter()
+            .any(|f| f.severity == Severity::Blocker && f.message == "critical parse error"));
     }
 }
