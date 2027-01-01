@@ -1,6 +1,6 @@
 # Installing `assay`
 
-`assay` ships as a single static Pure-Rust binary (~8.7 MiB on Linux `x86_64`) with **zero runtime network, HTTP, TLS, Node.js, or Python dependencies**.
+`assay` ships as a single static Pure-Rust binary (~8.9 MiB on Linux `x86_64`) with **zero runtime network, HTTP, TLS, Node.js, or Python dependencies**.
 
 ---
 

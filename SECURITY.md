@@ -4,7 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| `0.1.x` (development) | Yes |
+| `1.8.x` | Yes |
+| `< 1.8.0` | No |
 
 ## Security Guarantees
 

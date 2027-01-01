@@ -8,7 +8,7 @@
 
 **Zero-Network Deterministic Spec, Code, Runtime, Evidence & Artifact Verification Engine**
 
-*Replaces fragile LLM-judged checklists, regex grep scripts, and unverified CI summaries with a single static Pure-Rust binary (~8.7 MiB)—combining a **Kleene 3-valued verdict lattice**, **RFC-8785 odd-leaf-promotion Merkle lockfiles**, **6-language `tree-sitter` comment-only AST tracing** (`0` string-literal false positives), **anti-gaming multi-OS evidence merging**, **hardened argv-only gate execution**, and a **read-only token-budgeted MCP server**.*
+*Replaces fragile LLM-judged checklists, regex grep scripts, and unverified CI summaries with a single static Pure-Rust binary (~8.9 MiB)—combining a **Kleene 3-valued verdict lattice**, **RFC-8785 odd-leaf-promotion Merkle lockfiles**, **6-language `tree-sitter` comment-only AST tracing** (`0` string-literal false positives), **anti-gaming multi-OS evidence merging**, **hardened argv-only gate execution**, and a **read-only token-budgeted MCP server**.*
 
 [![CI](https://github.com/qira-dev/assay/actions/workflows/ci.yml/badge.svg)](https://github.com/qira-dev/assay/actions/workflows/ci.yml)
 [![Release](https://github.com/qira-dev/assay/actions/workflows/release.yml/badge.svg)](https://github.com/qira-dev/assay/actions/workflows/release.yml)
@@ -36,7 +36,7 @@ Modern AI-assisted and multi-language codebases break down during verification i
 - **Zero Runtime Network Dependencies:** Compiled with zero `reqwest`, `hyper`, `rustls`, `openssl`, or `libcurl` symbols—verifiable offline on any release binary via `assay audit-artifact`.
 - **Resilient 6-Language `tree-sitter` AST Tracing:** Scans **only AST comment nodes** across Rust, Python, TypeScript/TSX, JavaScript, Go, and C (`0` false positives across 40,000+ decoy string literals), skips minified bundles automatically, and isolates escaping symlinks as explicit `AS-E040` `Blocker` findings without aborting valid sibling files.
 - **Cryptographic Lockfiles & Anti-Relaxation Governance:** Compiles TOML, Markdown fenced `assay` blocks, and YAML specifications into byte-identical RFC-8785 canonical JSON (`spec.lock.json`) sealed by an odd-leaf-promotion SHA-256 Merkle root, tombstone history, and UTC-bounded waivers.
-- **Sub-Second Content-Addressed Caching & Bounded MCP:** Verifies **194,167 LOC** and **2,000 requirements** in **`0.38 s`** (`16.64 MiB` Peak RSS) on warm cache, and serves AI coding agents via a strictly read-only `stdio` MCP server with deterministic cursor pagination (`<= token_budget`).
+- **Sub-Second Content-Addressed Caching & Bounded MCP:** Verifies **198,167 LOC** and **2,000 requirements** in **`0.42 s`** on warm cache (`10.61×` speedup), and serves AI coding agents via a strictly read-only, zero-write `stdio` MCP server with deterministic cursor pagination (`<= token_budget`).
 
 ---
 
@@ -44,13 +44,13 @@ Modern AI-assisted and multi-language codebases break down during verification i
 
 ```mermaid
 flowchart TD
-    subgraph Surfaces["Access Surfaces (assay — 15 Subcommands & Read-Only MCP)"]
-        C1["CLI & CI Gatekeeper (assay-cli)\ninit · lock · check · trace · diff · gate · merge-evidence · export-bundle · verify-bundle"]
+    subgraph Surfaces["Access Surfaces (assay — 16 Subcommands & Read-Only MCP)"]
+        C1["CLI & CI Gatekeeper (assay-cli)\ninit · lock · check · trace · diff · gate · hook · merge-evidence · export-bundle · verify-bundle"]
         C2["Read-Only Stdio MCP Server (assay-mcp)\n6 JSON-RPC 2.0 Tools · Cursor Pagination · Zero Holdout Leakage"]
         C3["Offline Self-Qualification & Diagnostics\nself-test (4/4 DO-330) · audit-artifact · doctor · waiver · import"]
     end
 
-    subgraph Core["assay Core Verification Engine (9 Pure-Rust Crates · Zero Network · ~8.7 MiB)"]
+    subgraph Core["assay Core Verification Engine (9 Pure-Rust Crates · Zero Network · ~8.9 MiB)"]
         A1["Core Contracts & Guards (assay-core)\nKleene Verdict Lattice · 33 Error Codes · RepoPathGuard · NFC/LF · Secret Redactor"]
         A2["Spec Parser & Linter (assay-spec)\nTOML · Markdown Fences · Hardened YAML · EARS Lint · Unit Parity · 4 Importers"]
         A3["Merkle Lock & Governance (assay-lock)\nRFC-8785 Canonical JSON · Odd-Leaf Merkle · Tombstones · Diff · UTC Waivers"]
@@ -91,13 +91,13 @@ flowchart LR
 
 ### Runtime Execution Protocol: AI Agent Verification & Bounded MCP Loop
 
-When an AI coding host connects to `assay mcp --root . --token-budget 500`, the server enforces read-only isolation (`allow_mutate = false`), prioritizes `FORBID` and `WONT_HAVE` constraints first, bounds every page by `token_budget`, and reuses the repository's `TraceCache` for sub-300 ms responses on 200k-LOC codebases:
+When an AI coding host connects to `assay mcp --root . --token-budget 500`, the server enforces strict zero-write read-only isolation (`allow_mutate = false`, never writing to `.assay/cache`), prioritizes `FORBID` and `WONT_HAVE` constraints first, bounds every response page by `token_budget`, and answers `status`/`get_contract` in `~31–33 ms` on 200k-LOC codebases:
 
 ```mermaid
 sequenceDiagram
     participant AGENT as AI Agent Host (MCP Client)
     participant MCP as assay mcp (Read-Only Stdio JSON-RPC)
-    participant CACHE as TraceCache + RepoPathGuard
+    participant GUARD as Read-Only AST Tracer + RepoPathGuard
     participant SPEC as spec.lock.json & Tracked Sources
 
     AGENT->>MCP: initialize (protocolVersion 2024-11-05)
@@ -108,12 +108,12 @@ sequenceDiagram
     MCP-->>AGENT: Page 0 (estimated_tokens <= 500, next_cursor)
 
     AGENT->>MCP: tools/call assay_trace(cursor=0, token_budget=500)
-    MCP->>CACHE: trace_files_resilient (comment-only AST + SHA-256 cache hit)
-    CACHE-->>MCP: Grounded markers + AS-E040 path findings
+    MCP->>GUARD: trace_files_resilient (comment-only AST, zero disk writes)
+    GUARD-->>MCP: Grounded markers + AS-E040 path findings
     MCP-->>AGENT: Paginated markers (total_markers, next_cursor, estimated_tokens <= 500)
 
     AGENT->>MCP: tools/call assay_check()
-    MCP->>CACHE: Verify specs, lock Merkle integrity, tombstones & trace coverage
+    MCP->>GUARD: Verify specs, lock Merkle integrity, tombstones & trace coverage
     MCP-->>AGENT: { verdict: "PASS" | "FAIL" | "INCONCLUSIVE", exit_code, findings }
 ```
 
@@ -208,11 +208,11 @@ Full 33-code catalog (`AS-E001`–`AS-E044`): **[docs/error-codes.md](docs/error
 | Tool | Pagination / Caching | Purpose |
 | :--- | :---: | :--- |
 | `assay_get_contract` | `cursor` + `token_budget` | Return active requirements with `FORBID` and `WONT_HAVE` rules first; zero holdout leakage |
-| `assay_check` | `TraceCache` (resilient) | Run read-only spec, lock integrity, `AS-E040` path-guard, and AST trace verification |
-| `assay_trace` | `cursor` + `token_budget` + `TraceCache` | Return paginated AST trace markers across tracked files (optional `rule_id` filter) |
+| `assay_check` | Read-only AST (zero-write) | Run read-only spec, lock integrity, `AS-E040` path-guard, and AST trace verification |
+| `assay_trace` | `cursor` + `token_budget` | Return paginated AST trace markers across tracked files (optional `rule_id` filter) |
 | `assay_diff` | Deterministic | Compare current parsed specs against `spec.lock.json` and classify semantic changes |
 | `assay_explain_code` | Instant (`0.1 ms`) | Explain any stable error code (`AS-E001`..`AS-E044`) with its documentation anchor |
-| `assay_status` | Instant (`~12 ms`) | Return workspace config summary, lock status, requirement counts, and read-only policy state |
+| `assay_status` | Instant (`~31 ms`) | Return workspace config summary, lock status, requirement counts, and read-only policy state |
 
 ### Agent Plugin Bundle (Claude Code / Cursor / Codex)
 
@@ -292,11 +292,12 @@ fn verifies_authentication() { assert!(authenticate("ok")); }
 | Command | Purpose |
 | :--- | :--- |
 | `assay init [--dry-run] [--force]` | Scaffold `assay.toml` and starter `specs/core.toml` |
-| `assay lock [--migrate]` | Compile canonical `spec.lock.json` with Merkle root; rejects duplicate IDs (`AS-E002`) and tombstone reuse (`AS-E011`) |
+| `assay lock [--migrate] [--allow-relax --reason <TEXT>]` | Compile canonical `spec.lock.json` with Merkle root; preserves valid waivers, rejects duplicate IDs (`AS-E002`), tombstone reuse (`AS-E011`), and unauthorized relaxations (`AS-E013`/`AS-E014`) |
 | `assay check [--strict] [--staged \| --base <REF>] [--format text\|json\|sarif\|markdown\|html] [--output <FILE>] [--watch]` | Run full deterministic spec, lock, `AS-E040` path-guard, and 6-language AST verification |
 | `assay trace [--staged \| --base <REF>] [--json]` | Extract AST comment markers across tracked source files |
 | `assay diff [--allow-relax --reason <TEXT>]` | Compare parsed specs against `spec.lock.json` and block unauthorized `FORBID`/`.specignore` relaxations (`AS-E013`/`AS-E014`) |
 | `assay gate --allow-exec --exe <BIN> [--arg <ARG>...]` | Execute a single hardened argv-only command with `env_clear()`, shell-wrapper rejection (`AS-E042`), and timeout |
+| `assay hook <pretooluse\|stop>` | Run native pure-Rust agent hooks (`PreToolUse` anti-tamper guard & fail-closed in-process `Stop` gate) |
 | `assay merge-evidence --input <FILE>... [--require-os <OS>...]` | Merge multi-OS `evidence.jsonl` streams and enforce required OS completeness |
 | `assay export-bundle --output <FILE.tar.gz>` | Package `assay.toml`, `spec.lock.json`, and `evidence.jsonl` with a SHA-256 manifest |
 | `assay verify-bundle <FILE.tar.gz>` | Verify an offline evidence bundle's cryptographic manifest (rejects 1-byte tamper) |
@@ -337,7 +338,7 @@ assay/
 ├── INSTALL.md                         # Full multi-platform installation, Docker & MCP host setup
 ├── BENCHMARKS.md                      # Reproducible 6-suite verification scoreboard & SLO evidence
 ├── benchmarks/
-│   └── results-v1.8.0.json            # Raw machine-readable benchmark output (v1.8.0, Pure-Rust harness)
+│   └── results-v1.8.0.json            # Raw machine-readable benchmark output (v1.8.0, Pure-Rust harness; plus historical v1.6.0)
 ├── CHANGELOG.md                       # Release history (v1.0.0 -> v1.2.0 -> v1.4.0 -> v1.6.0 -> v1.8.0)
 ├── CONTRIBUTING.md / SECURITY.md      # Contribution invariants & security disclosure policy
 ├── assets/                            # Adaptive dark/light SVG wordmarks
@@ -361,7 +362,7 @@ assay/
     ├── assay-gate/                    # Hardened argv-only runner (env_clear), Git NUL diff, offline bundles
     ├── assay-report/                  # Canonical JSON, SARIF 2.1.0 (UTF-16), zero-JS HTML, Markdown
     ├── assay-mcp/                     # Read-only stdio MCP server with cursor/token-budget pagination
-    └── assay-cli/                     # Single static `assay` binary (15 subcommands + DO-330 self-test)
+    └── assay-cli/                     # Single static `assay` binary (16 subcommands + native hooks + Pure-Rust benchmarks + DO-330 self-test)
 ```
 
 ---
@@ -372,7 +373,7 @@ Contributions are welcome. Every pull request is verified for zero Clippy warnin
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 assay self-test
 ```

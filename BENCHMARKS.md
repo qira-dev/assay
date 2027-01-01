@@ -60,21 +60,21 @@ Recorded directly in [`benchmarks/results-v1.8.0.json`](benchmarks/results-v1.8.
 ### Suite 1 — Binary Hygiene, Zero-Network & DO-330 Self-Test
 
 - **`assay audit-artifact`:** Verified binary size `<= 15 MiB`, exact SHA-256 match, and `0` occurrences of forbidden network crate signatures (`reqwest`, `hyper`, `rustls`, `libcurl`) -> **`exit 0`**.
-- **`assay self-test`:** Completed in **`0.0060 s`** (`4/4 DO-330 checks, 0 false greens, 33 error codes`) -> **`exit 0`**.
+- **`assay self-test`:** Completed in **`0.0106 s`** (`4/4 DO-330 checks, 0 false greens, 33 error codes`) -> **`exit 0`**.
 
 ### Suite 2 — Mega-Scale Polyglot Spec, Lock, Check & AST Trace
 
 Generated a deterministic repository with:
 - **2,000 requirements** split across `specs/core.toml` (700), `specs/bengali.md` (650 UTF-8 Bengali requirements in fenced `assay` blocks), and `specs/extra.yaml` (650).
-- **1,001 source files** (`194,167 LOC`) across all **6 AST languages** (`.rs`, `.py`, `.ts`, `.js`, `.go`, `.c`), containing **4,000 real comment markers**, **40,000 fake string-literal decoy markers**, and a **524,320-byte** single-line minified JS bundle (`src/bundle.min.js`).
+- **1,001 source files** (`198,167 LOC`) across all **6 AST languages** (`.rs`, `.py`, `.ts`, `.js`, `.go`, `.c`), containing **4,000 real comment markers**, **40,000 fake string-literal decoy markers**, and a **524,320-byte** single-line minified JS bundle (`src/bundle.min.js`).
 
-| Operation | Wall Time | Peak RSS | Verified Assertion |
-| :--- | :---: | :---: | :--- |
-| `assay lock` | **`0.0951 s`** | `14.78 MiB` | Deterministic Merkle root `a67f66026d832fbe...` |
-| Cold `assay check --strict` | **`4.1186 s`** | `19.17 MiB` | `exit 0` (0 findings) |
-| Warm `assay check --strict` (median of 3) | **`0.3803 s`** | `16.64 MiB` | **`10.83×`** speedup over cold run · `exit 0` |
-| `assay trace --json` | **`0.3229 s`** | `18.68 MiB` | `4,000` markers · **`0`** decoy hits · `bundle.min.js` skipped |
-| Read-only cache `assay check --strict` | — | — | `chmod a-w .assay/cache` -> **`exit 0`** |
+| Operation | Wall Time | Verified Assertion |
+| :--- | :---: | :--- |
+| `assay lock` | **`0.0765 s`** | Deterministic Merkle root `249017a0130f0f7f...` |
+| Cold `assay check --strict` | **`4.4057 s`** | `exit 0` (0 findings) |
+| Warm `assay check --strict` (median of 3) | **`0.4151 s`** | **`10.61×`** speedup over cold run · `exit 0` |
+| `assay trace --json` | **`0.3352 s`** | `4,000` markers · **`0`** decoy hits · `bundle.min.js` skipped |
+| Read-only cache `assay check --strict` | — | `chmod a-w .assay/cache` -> **`exit 0`** |
 
 ### Suite 3 — 8× Concurrent `assay lock` Crash-Safety
 
@@ -94,20 +94,20 @@ Generated 150 unimplemented requirements (300+ findings) embedding `<script>aler
 
 | Format | Exit Code | Output Size | `stderr` | `--output` `stdout` | Secret Leaks | Extra Verification |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| `json` | `1` | `138,745 B` | `0 B` | `0 B` | **0** | Valid canonical JSON |
+| `json` | `1` | `139,197 B` | `0 B` | `0 B` | **0** | Valid canonical JSON |
 | `sarif` | `1` | `92,554 B` | `0 B` | `0 B` | **0** | Valid SARIF `2.1.0` |
-| `html` | `1` | `76,947 B` | `0 B` | `0 B` | **0** | `0` `<script>` / `onerror=` · strict CSP |
-| `markdown` | `1` | `51,415 B` | `0 B` | `0 B` | **0** | Escaped pipes · intact tables |
+| `html` | `1` | `76,951 B` | `0 B` | `0 B` | **0** | `0` `<script>` / `onerror=` · strict CSP |
+| `markdown` | `1` | `51,419 B` | `0 B` | `0 B` | **0** | Escaped pipes · intact tables |
 
 ### Suite 6 — Live Read-Only MCP Protocol (`assay mcp --token-budget 500`)
 
-Ran a live JSON-RPC 2.0 `stdio` session against the 194,167-LOC mega repository:
+Ran a live JSON-RPC 2.0 `stdio` session against the 198,167-LOC mega repository with strict zero-write read-only isolation (`allow_mutate = false`, never writing `.assay/cache`):
 
 | RPC Call | Latency | Token / Size Bound | Verified Assertion |
 | :--- | :---: | :---: | :--- |
-| `initialize` | **`3.93 ms`** | — | Protocol `2024-11-05` handshake |
-| `assay_status` | **`33.23 ms`** | — | `allow_mutate = false` enforced |
-| `assay_get_contract` (`cursor=0`) | **`34.36 ms`** | `477 <= 500` tokens | Bounded page |
-| `assay_trace` (`cursor=0`) | **`285.16 ms`** | `490 <= 500` tokens (`2,066 B`) | Warm `TraceCache` hit |
-| `assay_trace` (`cursor=next`) | **`289.44 ms`** | `490 <= 500` tokens | Deterministic cursor advance |
-| `assay_check` | **`360.21 ms`** | — | `verdict = PASS` on 2,000 reqs |
+| `initialize` | **`9.76 ms`** | — | Protocol `2024-11-05` handshake |
+| `assay_status` | **`31.18 ms`** | — | `allow_mutate = false` enforced |
+| `assay_get_contract` (`cursor=0`) | **`33.43 ms`** | `477 <= 500` tokens | Bounded page |
+| `assay_trace` (`cursor=0`) | **`4202.56 ms`** | `490 <= 500` tokens (`2,066 B`) | Strict zero-write read-only AST trace |
+| `assay_trace` (`cursor=next`) | **`4202.31 ms`** | `490 <= 500` tokens | Deterministic cursor advance |
+| `assay_check` | **`4296.76 ms`** | — | `verdict = PASS` on 2,000 reqs |

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! CLI entry point for `assay` — all 15 subcommands (`BLUEPRINT.md §7.1`).
+//! CLI entry point for `assay` — all 16 subcommands (`BLUEPRINT.md §7.1` + native hooks).
 
 mod hook;
 mod init;
