@@ -5,6 +5,7 @@
 use crate::codes::ErrorCode;
 use crate::normalize::{decode_utf8_strip_bom, NormalizeError};
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
@@ -77,12 +78,13 @@ impl RepoPathGuard {
         self.max_file_bytes
     }
 
-    /// Returns `true` if `path` refers to a `.env` or `.env.*` file (never read).
+    /// Returns `true` if `path` refers to a `.env`, `.env.*`, or `.envrc` file (case-insensitive, never read).
     pub fn is_env_file(path: &Path) -> bool {
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        let Some(raw_name) = path.file_name() else {
             return false;
         };
-        name == ".env" || name.starts_with(".env.")
+        let lower = raw_name.to_string_lossy().to_ascii_lowercase();
+        lower == ".env" || lower.starts_with(".env.") || lower == ".envrc"
     }
 
     /// Validates that `candidate` is free of null bytes, `..` traversal, `.env`, and escapes outside `root`.
@@ -142,7 +144,12 @@ impl RepoPathGuard {
     /// Safely reads a regular UTF-8 file inside the repository root up to `max_file_bytes`.
     pub fn read_utf8(&self, candidate: &Path) -> Result<String, PathGuardError> {
         let resolved = self.resolve(candidate)?;
-        let meta = fs::metadata(&resolved).map_err(|e| PathGuardError::Io {
+        let file = fs::File::open(&resolved).map_err(|e| PathGuardError::Io {
+            code: ErrorCode::AsE040,
+            path: candidate.display().to_string(),
+            source: e,
+        })?;
+        let meta = file.metadata().map_err(|e| PathGuardError::Io {
             code: ErrorCode::AsE040,
             path: candidate.display().to_string(),
             source: e,
@@ -165,11 +172,24 @@ impl RepoPathGuard {
                 ),
             });
         }
-        let bytes = fs::read(&resolved).map_err(|e| PathGuardError::Io {
-            code: ErrorCode::AsE040,
-            path: candidate.display().to_string(),
-            source: e,
-        })?;
+        let mut bytes = Vec::new();
+        file.take(self.max_file_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|e| PathGuardError::Io {
+                code: ErrorCode::AsE040,
+                path: candidate.display().to_string(),
+                source: e,
+            })?;
+        if bytes.len() as u64 > self.max_file_bytes {
+            return Err(PathGuardError::ContentRejected {
+                code: ErrorCode::AsE001,
+                path: candidate.display().to_string(),
+                reason: format!(
+                    "file grew beyond max_file_bytes {} during read",
+                    self.max_file_bytes
+                ),
+            });
+        }
         let text = decode_utf8_strip_bom(&bytes).map_err(|e: NormalizeError| {
             PathGuardError::ContentRejected {
                 code: ErrorCode::AsE001,
@@ -221,6 +241,10 @@ mod tests {
         assert!(guard.resolve(Path::new("sub/../../etc/passwd")).is_err());
         assert!(guard.resolve(Path::new(".env")).is_err());
         assert!(guard.resolve(Path::new(".env.local")).is_err());
+        assert!(guard.resolve(Path::new(".ENV")).is_err());
+        assert!(guard.resolve(Path::new(".Env.production")).is_err());
+        assert!(guard.resolve(Path::new(".envrc")).is_err());
+        assert!(guard.resolve(Path::new(".ENVRC")).is_err());
         assert!(guard.resolve(Path::new("bad\0name.txt")).is_err());
         let _ = fs::remove_dir_all(&root);
     }

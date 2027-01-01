@@ -1,6 +1,6 @@
 //! Locked exit codes and stable `AS-E001`–`AS-E044` error-code registry.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
 /// Locked process exit codes for `assay`.
@@ -29,7 +29,7 @@ impl ExitCode {
 }
 
 /// Stable error codes matching `docs/error-codes.md` (`AS-E001`–`AS-E044`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum ErrorCode {
     /// Invalid UTF-8, UTF-16/UTF-32 input, or oversized file (`> max_file_bytes`).
@@ -209,10 +209,62 @@ impl ErrorCode {
             }
         }
     }
+    /// Parses either canonical (`"AS-E020"`) or legacy PascalCase (`"AsE020"`) error codes.
+    pub fn parse_str(raw: &str) -> Option<Self> {
+        let normalized = raw.trim();
+        for &code in Self::ALL {
+            if code.as_str() == normalized {
+                return Some(code);
+            }
+        }
+        // Legacy v1.6.0 PascalCase deserialize compatibility (e.g. "AsE020" -> "AS-E020").
+        if let Some(digits) = normalized.strip_prefix("AsE") {
+            let canonical = format!("AS-E{digits}");
+            for &code in Self::ALL {
+                if code.as_str() == canonical {
+                    return Some(code);
+                }
+            }
+        }
+        None
+    }
+}
+
+impl Serialize for ErrorCode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ErrorCode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse_str(&raw)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown assay error code `{raw}`")))
+    }
 }
 
 impl fmt::Display for ErrorCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_serializes_canonical_as_e_format_and_accepts_legacy_alias() {
+        for &code in ErrorCode::ALL {
+            let json = serde_json::to_string(&code).unwrap();
+            assert_eq!(json, format!("\"{}\"", code.as_str()));
+            let round_trip: ErrorCode = serde_json::from_str(&json).unwrap();
+            assert_eq!(round_trip, code);
+        }
+        let legacy: ErrorCode = serde_json::from_str("\"AsE020\"").unwrap();
+        assert_eq!(legacy, ErrorCode::AsE020);
+        assert!(serde_json::from_str::<ErrorCode>("\"AS-E999\"").is_err());
     }
 }

@@ -1421,8 +1421,8 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&out_check).unwrap();
         let findings = parsed["findings"].as_array().unwrap();
         assert!(
-            findings.iter().any(|f| f["code"] == "AsE040"),
-            "expected AsE040 blocker for symlink escape: {out_check}"
+            findings.iter().any(|f| f["code"] == "AS-E040"),
+            "expected AS-E040 blocker for symlink escape: {out_check}"
         );
 
         let (c_trace, out_trace) =

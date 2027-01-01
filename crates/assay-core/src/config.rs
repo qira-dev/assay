@@ -10,6 +10,16 @@ use thiserror::Error;
 pub const DEFAULT_MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 /// Default MCP token budget (byte/char heuristic).
 pub const DEFAULT_MCP_TOKEN_BUDGET: usize = 2000;
+/// Hard upper bound for `project.max_file_bytes` (`100 MiB`).
+pub const MAX_ALLOWED_FILE_BYTES: u64 = 100 * 1024 * 1024;
+/// Hard upper bound for `gates.timeout_ms` (`1 hour`).
+pub const MAX_ALLOWED_TIMEOUT_MS: u64 = 3_600_000;
+/// Hard upper bound for `gates.max_output_bytes` (`64 MiB`).
+pub const MAX_ALLOWED_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
+/// Hard upper bound for `mcp.default_token_budget`.
+pub const MAX_ALLOWED_MCP_TOKEN_BUDGET: usize = 100_000;
+/// Hard upper bound for `holdout.max_attempts_per_task` (prevents oracle extraction).
+pub const MAX_ALLOWED_HOLDOUT_ATTEMPTS: u32 = 20;
 
 /// Configuration parse or validation error.
 #[derive(Debug, Error)]
@@ -107,28 +117,47 @@ impl AssayConfig {
                 ),
             });
         }
-        if self.project.max_file_bytes == 0 {
+        if self.project.max_file_bytes == 0 || self.project.max_file_bytes > MAX_ALLOWED_FILE_BYTES
+        {
             return Err(ConfigError::Validation {
                 code: ErrorCode::AsE004,
-                message: "project.max_file_bytes must be > 0".to_owned(),
+                message: format!("project.max_file_bytes must be in 1..={MAX_ALLOWED_FILE_BYTES}"),
             });
         }
-        if self.gates.timeout_ms == 0 {
+        if self.gates.timeout_ms == 0 || self.gates.timeout_ms > MAX_ALLOWED_TIMEOUT_MS {
             return Err(ConfigError::Validation {
                 code: ErrorCode::AsE004,
-                message: "gates.timeout_ms must be > 0".to_owned(),
+                message: format!("gates.timeout_ms must be in 1..={MAX_ALLOWED_TIMEOUT_MS}"),
             });
         }
-        if self.gates.max_output_bytes == 0 {
+        if self.gates.max_output_bytes == 0
+            || self.gates.max_output_bytes > MAX_ALLOWED_OUTPUT_BYTES
+        {
             return Err(ConfigError::Validation {
                 code: ErrorCode::AsE004,
-                message: "gates.max_output_bytes must be > 0".to_owned(),
+                message: format!(
+                    "gates.max_output_bytes must be in 1..={MAX_ALLOWED_OUTPUT_BYTES}"
+                ),
             });
         }
-        if self.mcp.default_token_budget == 0 {
+        if self.mcp.default_token_budget == 0
+            || self.mcp.default_token_budget > MAX_ALLOWED_MCP_TOKEN_BUDGET
+        {
             return Err(ConfigError::Validation {
                 code: ErrorCode::AsE004,
-                message: "mcp.default_token_budget must be > 0".to_owned(),
+                message: format!(
+                    "mcp.default_token_budget must be in 1..={MAX_ALLOWED_MCP_TOKEN_BUDGET}"
+                ),
+            });
+        }
+        if self.holdout.max_attempts_per_task == 0
+            || self.holdout.max_attempts_per_task > MAX_ALLOWED_HOLDOUT_ATTEMPTS
+        {
+            return Err(ConfigError::Validation {
+                code: ErrorCode::AsE004,
+                message: format!(
+                    "holdout.max_attempts_per_task must be in 1..={MAX_ALLOWED_HOLDOUT_ATTEMPTS}"
+                ),
             });
         }
         Ok(())
@@ -464,5 +493,15 @@ mod tests {
         assert!(AssayConfig::from_toml_str("[project]\nmax_file_bytes = 0\n").is_err());
         assert!(AssayConfig::from_toml_str("[gates]\ntimeout_ms = 0\n").is_err());
         assert!(AssayConfig::from_toml_str("[mcp]\ndefault_token_budget = 0\n").is_err());
+        assert!(AssayConfig::from_toml_str("[holdout]\nmax_attempts_per_task = 0\n").is_err());
+    }
+
+    #[test]
+    fn rejects_excessive_upper_bounds() {
+        assert!(AssayConfig::from_toml_str("[project]\nmax_file_bytes = 200000000\n").is_err());
+        assert!(AssayConfig::from_toml_str("[gates]\ntimeout_ms = 9000000\n").is_err());
+        assert!(AssayConfig::from_toml_str("[gates]\nmax_output_bytes = 100000000\n").is_err());
+        assert!(AssayConfig::from_toml_str("[mcp]\ndefault_token_budget = 500000\n").is_err());
+        assert!(AssayConfig::from_toml_str("[holdout]\nmax_attempts_per_task = 50\n").is_err());
     }
 }
