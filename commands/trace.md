@@ -10,4 +10,4 @@ Audit AST comment-only trace coverage across the repository:
 3. Present a concise coverage report showing:
    - Requirements with both `impl` and `verify` comment markers.
    - Requirements missing `impl`, missing `verify`, or missing both.
-4. Remind that trace markers (`// assay[impl REQ-ID]`, `// assay[verify REQ-ID]`) must live strictly in language comments on real implementations/tests—never in string literals or empty stubs.
+4. Remind that trace markers (`// assay[impl REQ-ID]`, `// assay[verify REQ-ID]`) must live strictly in language comments bound directly to real declarations, and `verify` markers must bind to a test containing an assertion (`AS-E031`)—never in string literals, detached comments, or empty stubs.

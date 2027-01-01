@@ -14,9 +14,9 @@ Use this workflow in any repository containing `assay.toml`. Never guess verdict
 
 1. **Read the Contract First:** Call `assay_get_contract(cursor=0, token_budget=1500)` before writing or modifying code. Inspect `FORBID` and `WONT_HAVE` rules first; follow `next_cursor` until all relevant rules are read.
 2. **Implement with Comment-Only Trace Markers:** Tag implementations and tests strictly inside language comments (`//`, `#`, `/* */`)—never inside string literals:
-   - `// assay[impl REQ-ID]` on the implementation
-   - `// assay[verify REQ-ID]` on the verifying test
-3. **Lock Spec Changes Properly:** If specifications under `specs/` changed, run `assay lock` (never hand-edit `spec.lock.json`) and check `assay_diff` to confirm no unintended drift or relaxation.
+   - `// assay[impl REQ-ID]` directly above the implementing declaration
+   - `// assay[verify REQ-ID]` directly above a real test declaration containing an assertion (detached or assertion-less `verify` markers fail with `AS-E031`)
+3. **Lock Spec Changes Properly:** If specifications under `specs/` changed, run `assay lock` (never hand-edit `spec.lock.json`) and check `assay_diff` to confirm no unintended drift or relaxation (`assay lock` blocks unauthorized relaxations with exit `4` and preserves existing waivers).
 4. **Verify Before Claiming Done:** Run `assay_check` (or `assay check --strict`). Report the exact exit code and verdict from fresh tool output.
 
 ## Non-Negotiable Anti-Lie & Anti-Tamper Invariants
@@ -24,7 +24,7 @@ Use this workflow in any repository containing `assay.toml`. Never guess verdict
 - **Never claim `PASS` without fresh tool proof:** Only report `PASS` after `assay_check` or `assay check --strict` returns `exit 0` on the current working tree.
 - **Never fake trace markers:** Do not place `assay[impl ...]` or `assay[verify ...]` on stubbed, dead, or empty functions just to silence `AS-E020`/`AS-E021`.
 - **Never hand-edit `spec.lock.json`:** Always regenerate it via `assay lock`.
-- **Never weaken specs or ignore paths unilaterally:** Never pass `--allow-relax`, edit `.specignore`, or pass `git commit --no-verify` without explicit user approval.
+- **Never weaken specs or ignore paths unilaterally:** Never pass `--allow-relax`, edit `.specignore`, mutate `spec.lock.json` via symlinks or shell redirections, or pass `git commit --no-verify` / `-n` without explicit user approval (enforced by `assay hook pretooluse`).
 - **Never guess holdout checks:** Holdout evidence is intentionally hidden from MCP; fix the real specification contract.
 
 ## Exit Code Action Table
