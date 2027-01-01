@@ -38,8 +38,10 @@ pub struct TestCaseResult {
     pub classname: Option<String>,
     /// Execution status.
     pub status: TestStatus,
-    /// Assertion count (`0` triggers anti-gaming `AS-E031` when marked passed).
-    pub assertions: u64,
+    /// Optional assertion count (`Some(0)` triggers anti-gaming `AS-E031` when marked passed;
+    /// `None` means the test runner format does not report assertion counts).
+    #[serde(default)]
+    pub assertions: Option<u64>,
     /// Execution duration in milliseconds.
     pub duration_ms: f64,
     /// 1-based attempt number.
@@ -189,12 +191,20 @@ fn parse_junit_testcase_attrs(
         name,
         classname,
         status: TestStatus::Passed,
-        // Standard JUnit XML (including nextest) omits `assertions`; default to 1 unless explicitly 0.
-        assertions: assertions.unwrap_or(1),
+        assertions,
         duration_ms,
         attempt: 1,
         message: None,
     })
+}
+
+fn junit_status_rank(status: TestStatus) -> u8 {
+    match status {
+        TestStatus::Passed => 0,
+        TestStatus::Skipped | TestStatus::XFail => 1,
+        TestStatus::Failed => 2,
+        TestStatus::Error => 3,
+    }
 }
 
 fn apply_junit_child_tag(
@@ -210,26 +220,25 @@ fn apply_junit_child_tag(
             }
         }
     }
-    match tag {
-        "failure" => {
-            tc.status = TestStatus::Failed;
+    let candidate = match tag {
+        "error" => Some(TestStatus::Error),
+        "failure" => Some(TestStatus::Failed),
+        "skipped" => Some(TestStatus::Skipped),
+        _ => None,
+    };
+    if let Some(new_status) = candidate {
+        // Worst-status precedence: Error > Failed > Skipped > Passed.
+        if junit_status_rank(new_status) > junit_status_rank(tc.status) {
+            tc.status = new_status;
             if msg.is_some() {
                 tc.message = msg;
             }
+        } else if junit_status_rank(new_status) == junit_status_rank(tc.status)
+            && tc.message.is_none()
+            && msg.is_some()
+        {
+            tc.message = msg;
         }
-        "error" => {
-            tc.status = TestStatus::Error;
-            if msg.is_some() {
-                tc.message = msg;
-            }
-        }
-        "skipped" => {
-            tc.status = TestStatus::Skipped;
-            if msg.is_some() {
-                tc.message = msg;
-            }
-        }
-        _ => {}
     }
 }
 
@@ -277,7 +286,7 @@ pub fn ingest_pytest_json(json_str: &str) -> Result<IngestReport, EvidenceError>
             name: t.nodeid,
             classname: None,
             status,
-            assertions: t.assertions.unwrap_or(1),
+            assertions: t.assertions,
             duration_ms,
             attempt: 1,
             message: t.longrepr.map(|m| redact_secrets(&m).0),
@@ -359,7 +368,7 @@ pub fn ingest_go_test_json(ndjson: &str) -> Result<IngestReport, EvidenceError> 
                         Some(ev.package)
                     },
                     status,
-                    assertions: 1,
+                    assertions: None,
                     duration_ms,
                     attempt: *attempt,
                     message,

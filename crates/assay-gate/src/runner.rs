@@ -91,8 +91,18 @@ pub enum GateError {
     },
 }
 
-/// Rejects shell-string wrappers (`sh -c`, `bash -c`, `cmd /C`, `powershell -Command`, etc., `AS-E042`).
+/// Rejects shell-string wrappers (`sh -c`, `bash -ec`, `cmd /C`, `powershell -Command`),
+/// wrapper trampolines (`env`, `busybox`, `wsl`, `nohup`, `sudo`, `doas`, `xargs`),
+/// and inline code-eval interpreter invocations (`python -c`, `node -e`, `perl -e`, `ruby -e`,
+/// `php -r`, `lua -e`, `osascript -e`, `awk`, `AS-E042`).
 pub fn is_shell_wrapper(exe: &str, args: &[String]) -> bool {
+    is_shell_wrapper_inner(exe, args, 0)
+}
+
+fn is_shell_wrapper_inner(exe: &str, args: &[String], depth: usize) -> bool {
+    if depth > 4 {
+        return true;
+    }
     let base = std::path::Path::new(exe)
         .file_name()
         .and_then(|n| n.to_str())
@@ -100,20 +110,58 @@ pub fn is_shell_wrapper(exe: &str, args: &[String]) -> bool {
         .to_ascii_lowercase();
     let base_no_exe = base.strip_suffix(".exe").unwrap_or(&base);
 
-    let first_flags: Vec<String> = args
-        .iter()
-        .take(3)
-        .map(|a| a.to_ascii_lowercase())
-        .collect();
+    let lower_args: Vec<String> = args.iter().map(|a| a.to_ascii_lowercase()).collect();
+
+    // Unwrap trampoline binaries (e.g. `env sh -c ...`, `busybox sh -c ...`, `wsl bash -c ...`).
+    if matches!(
+        base_no_exe,
+        "env" | "busybox" | "wsl" | "nohup" | "stdbuf" | "timeout" | "sudo" | "doas" | "xargs"
+    ) {
+        // Find first non-flag, non-VAR=VAL token and inspect it recursively; block bare trampolines
+        // that invoke shells or inline evaluators.
+        if matches!(base_no_exe, "sudo" | "doas" | "wsl") {
+            return true;
+        }
+        if let Some((idx, next_exe)) = args
+            .iter()
+            .enumerate()
+            .find(|(_, a)| !a.starts_with('-') && !a.contains('='))
+        {
+            return is_shell_wrapper_inner(next_exe, &args[idx + 1..], depth + 1);
+        }
+        return false;
+    }
 
     match base_no_exe {
-        "sh" | "bash" | "dash" | "zsh" | "ksh" | "ash" | "fish" => first_flags
+        "sh" | "bash" | "dash" | "zsh" | "ksh" | "ash" | "fish" | "csh" | "tcsh" => {
+            lower_args.iter().any(|f| {
+                f == "-c"
+                    || f == "--command"
+                    || (f.starts_with('-')
+                        && !f.starts_with("--")
+                        && f.len() > 1
+                        && f[1..].bytes().all(|b| b.is_ascii_alphabetic())
+                        && f.ends_with('c'))
+            })
+        }
+        "cmd" => lower_args.iter().any(|f| f == "/c" || f == "/k"),
+        "powershell" | "pwsh" => lower_args.iter().any(|f| {
+            f == "-c"
+                || f == "-command"
+                || f == "-enc"
+                || f == "-encodedcommand"
+                || f == "-e"
+                || f == "-ec"
+        }),
+        "python" | "python3" | "pypy" | "pypy3" => lower_args.iter().any(|f| f == "-c"),
+        "node" | "nodejs" | "deno" | "bun" => lower_args
             .iter()
-            .any(|f| f == "-c" || f == "-lc" || f == "-ic"),
-        "cmd" => first_flags.iter().any(|f| f == "/c" || f == "/k"),
-        "powershell" | "pwsh" => first_flags
-            .iter()
-            .any(|f| f == "-c" || f == "-command" || f == "-enc" || f == "-encodedcommand"),
+            .any(|f| f == "-e" || f == "--eval" || f == "-p" || f == "--print" || f == "eval"),
+        "perl" | "ruby" | "lua" | "osascript" => {
+            lower_args.iter().any(|f| f == "-e" || f == "--eval") || args.iter().any(|a| a == "-E")
+        }
+        "php" => lower_args.iter().any(|f| f == "-r"),
+        "awk" | "gawk" | "mawk" | "nawk" => true,
         _ => false,
     }
 }
@@ -176,14 +224,8 @@ pub fn run_gate(spec: &GateSpec, cancel: Option<&AtomicBool>) -> Result<GateOutp
         source: e,
     })?;
 
-    // Write optional stdin payload and immediately drop handle so child receives EOF.
-    if let Some(bytes) = &spec.stdin_bytes {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(bytes);
-            drop(stdin);
-        }
-    }
-
+    // Spawn stdout/stderr drain threads BEFORE writing stdin so a child that emits
+    // > pipe-buffer output while consuming stdin can never deadlock.
     let cap = spec.max_output_bytes.max(1);
     let stdout_handle = child
         .stdout
@@ -193,6 +235,18 @@ pub fn run_gate(spec: &GateSpec, cancel: Option<&AtomicBool>) -> Result<GateOutp
         .stderr
         .take()
         .map(|err| thread::spawn(move || drain_capped(err, cap)));
+
+    // Write optional stdin payload on a helper thread and immediately drop handle for EOF.
+    let stdin_handle = if let Some(bytes) = spec.stdin_bytes.clone() {
+        child.stdin.take().map(|mut stdin| {
+            thread::spawn(move || {
+                let _ = stdin.write_all(&bytes);
+                drop(stdin);
+            })
+        })
+    } else {
+        None
+    };
 
     let deadline = Duration::from_millis(spec.timeout_ms.max(1));
     let status = loop {
@@ -228,6 +282,9 @@ pub fn run_gate(spec: &GateSpec, cancel: Option<&AtomicBool>) -> Result<GateOutp
         }
     };
 
+    if let Some(h) = stdin_handle {
+        let _ = h.join();
+    }
     let (raw_out, stdout_truncated) = stdout_handle
         .and_then(|h| h.join().ok())
         .unwrap_or_default();

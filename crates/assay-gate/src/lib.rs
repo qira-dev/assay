@@ -17,7 +17,7 @@ pub mod runner;
 pub use artifact::{audit_artifact, ArtifactAuditReport, ArtifactAuditSpec};
 pub use bundle::{
     export_offline_bundle, verify_offline_bundle, BundleError, BundleVerifyReport,
-    MANIFEST_FILENAME,
+    MANIFEST_FILENAME, MAX_BUNDLE_DECOMPRESSED_BYTES,
 };
 pub use git::{
     changed_files, head_sha, parse_nul_delimited_paths, validate_git_ref, GitDiffOutcome,
@@ -170,6 +170,61 @@ mod tests {
         let verified = verify_offline_bundle(&bundle_path).unwrap();
         assert_eq!(verified.verified_files, 2);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bundle_rejects_unlisted_extra_files_and_runner_blocks_trampolines_and_inline_eval() {
+        assert!(is_shell_wrapper(
+            "bash",
+            &["-ec".to_owned(), "echo pwn".to_owned()]
+        ));
+        assert!(is_shell_wrapper(
+            "env",
+            &["sh".to_owned(), "-c".to_owned(), "id".to_owned()]
+        ));
+        assert!(is_shell_wrapper(
+            "python3",
+            &["-c".to_owned(), "import os".to_owned()]
+        ));
+        assert!(is_shell_wrapper(
+            "node",
+            &["-e".to_owned(), "process.exit(0)".to_owned()]
+        ));
+        assert!(!is_shell_wrapper(
+            "python3",
+            &["-m".to_owned(), "pytest".to_owned()]
+        ));
+
+        // Craft a tar.gz containing an unlisted extra file not in MANIFEST.sha256.
+        let dir = unique_temp_dir("unlisted");
+        let tar_path = dir.join("extra.tar.gz");
+        {
+            let f = fs::File::create(&tar_path).unwrap();
+            let enc = flate2::write::GzEncoder::new(f, flate2::Compression::default());
+            let mut b = tar::Builder::new(enc);
+            let good = b"ok\n";
+            let manifest = format!("{}  good.txt\n", sha256_hex(good));
+            for (name, data) in [
+                ("good.txt", good.as_slice()),
+                ("sneaky.txt", b"unlisted".as_slice()),
+                (MANIFEST_FILENAME, manifest.as_bytes()),
+            ] {
+                let mut h = tar::Header::new_gnu();
+                h.set_size(data.len() as u64);
+                h.set_mode(0o644);
+                h.set_cksum();
+                b.append_data(&mut h, name, data).unwrap();
+            }
+            b.into_inner().unwrap().finish().unwrap();
+        }
+        assert!(matches!(
+            verify_offline_bundle(&tar_path),
+            Err(BundleError::UnlistedEntry {
+                code: ErrorCode::AsE010,
+                ..
+            })
+        ));
         let _ = fs::remove_dir_all(&dir);
     }
 }

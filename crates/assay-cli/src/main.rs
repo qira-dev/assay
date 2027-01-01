@@ -1298,7 +1298,7 @@ mod tests {
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(
             dir.join("src/lib.rs"),
-            "// assay[impl CORE-001]\n// assay[verify CORE-001]\npub fn ok() {}\n",
+            "// assay[impl CORE-001]\npub fn ok() -> bool { true }\n// assay[verify CORE-001]\n#[test]\nfn test_ok() { assert!(ok()); }\n",
         )
         .unwrap();
 
@@ -1411,7 +1411,7 @@ mod tests {
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(
             dir.join("src/good.rs"),
-            "// assay[impl CORE-001]\n// assay[verify CORE-001]\npub fn ok() {}\n",
+            "// assay[impl CORE-001]\npub fn ok() -> bool { true }\n// assay[verify CORE-001]\n#[test]\nfn test_ok() { assert!(ok()); }\n",
         )
         .unwrap();
         std::os::unix::fs::symlink("/etc/passwd", dir.join("src/escape.rs")).unwrap();

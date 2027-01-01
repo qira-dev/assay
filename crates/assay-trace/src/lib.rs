@@ -171,13 +171,27 @@ fn test_login() {}
         )
         .unwrap();
 
+        let opts_hash = opts.options_hash();
         let outcome = cache
-            .put(&res.file_sha256, &res.grammar_version, &res)
+            .put(&res.file_sha256, &res.grammar_version, &opts_hash, &res)
             .unwrap();
         assert_eq!(outcome, CacheWriteOutcome::Written);
 
-        let hit = cache.get(&res.file_sha256, &res.grammar_version).unwrap();
+        let hit = cache
+            .get(&res.file_sha256, &res.grammar_version, &opts_hash)
+            .unwrap();
         assert_eq!(hit, res);
+
+        // Changing TraceOptions must produce a cache miss (composite key).
+        let mut alt_opts = opts.clone();
+        alt_opts.impl_markers.push("custom[impl]".to_owned());
+        assert!(cache
+            .get(
+                &res.file_sha256,
+                &res.grammar_version,
+                &alt_opts.options_hash()
+            )
+            .is_none());
 
         // Read-only cache dir on Unix gracefully returns SkippedReadOnly (`B12_Q099`).
         #[cfg(unix)]
@@ -188,7 +202,7 @@ fn test_login() {}
             fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
             let ro_cache = TraceCache::new(ro_dir.join("cache"));
             let ro_outcome = ro_cache
-                .put(&res.file_sha256, &res.grammar_version, &res)
+                .put(&res.file_sha256, &res.grammar_version, &opts_hash, &res)
                 .unwrap();
             assert_eq!(ro_outcome, CacheWriteOutcome::SkippedReadOnly);
             let _ = fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755));
@@ -276,5 +290,42 @@ pub fn old_auth() {}
         assert!(doc_findings.iter().all(|f| f.code == ErrorCode::AsE026));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn doc_comment_not_double_counted_detached_and_empty_verify_rejected_rust_long_line_kept() {
+        let opts = TraceOptions::default();
+
+        // Rust `///` doc comment must be counted exactly once (not line_comment + doc_comment).
+        let doc_rs = "/// assay[impl DOC-001]\npub fn documented() {}\n";
+        let doc_res = extract_from_source("src/doc.rs", LanguageKind::Rust, doc_rs, &opts).unwrap();
+        assert_eq!(doc_res.markers.len(), 1);
+        assert!(doc_res.markers[0].attached);
+
+        // Long-line Rust file must NOT be skipped as minified JS/TS.
+        let long_rs = format!(
+            "// assay[impl LONG-001]\npub const DATA: &str = \"{}\";\n",
+            "a".repeat(5000)
+        );
+        let long_res =
+            extract_from_source("src/long.rs", LanguageKind::Rust, &long_rs, &opts).unwrap();
+        assert!(!long_res.skipped_minified);
+        assert_eq!(long_res.markers.len(), 1);
+
+        // Detached marker and empty verify function must not satisfy coverage.
+        let req = sample_req("DET-001", "The system shall verify real assertions.");
+        let gaming_rs =
+            "// assay[impl DET-001]\n\n\n\n\n\n\n// assay[verify DET-001]\nfn empty_test() {}\n";
+        let g_res =
+            extract_from_source("src/game.rs", LanguageKind::Rust, gaming_rs, &opts).unwrap();
+        assert_eq!(g_res.markers.len(), 2);
+        assert!(!g_res.markers[0].attached);
+        assert!(g_res.markers[1].attached);
+        assert!(!g_res.markers[1].has_assertion);
+
+        let findings = check_trace_coverage_and_staleness(&[req], &[], &g_res.markers);
+        assert!(findings.iter().any(|f| f.code == ErrorCode::AsE020));
+        assert!(findings.iter().any(|f| f.code == ErrorCode::AsE021));
+        assert!(findings.iter().any(|f| f.code == ErrorCode::AsE031));
     }
 }

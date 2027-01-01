@@ -151,7 +151,7 @@ mod tests {
                 name: "flaky_one".to_owned(),
                 classname: Some("suite".to_owned()),
                 status: TestStatus::Failed,
-                assertions: 1,
+                assertions: Some(1),
                 duration_ms: 5.0,
                 attempt: 1,
                 message: None,
@@ -160,7 +160,7 @@ mod tests {
                 name: "flaky_one".to_owned(),
                 classname: Some("suite".to_owned()),
                 status: TestStatus::Passed,
-                assertions: 1,
+                assertions: Some(1),
                 duration_ms: 4.0,
                 attempt: 2,
                 message: None,
@@ -169,7 +169,7 @@ mod tests {
                 name: "zero_assert".to_owned(),
                 classname: Some("suite".to_owned()),
                 status: TestStatus::Passed,
-                assertions: 0,
+                assertions: Some(0),
                 duration_ms: 1.0,
                 attempt: 1,
                 message: None,
@@ -281,5 +281,57 @@ mod tests {
         let cf = check_claims(&claims, &observed, &BTreeMap::new());
         assert_eq!(cf.len(), 1);
         assert_eq!(cf[0].code, ErrorCode::AsE037);
+    }
+
+    #[test]
+    fn junit_enforces_worst_status_precedence_and_distinguishes_none_vs_zero_assertions() {
+        let junit = r#"
+<testsuites>
+  <testsuite name="precedence">
+    <testcase name="err_then_skip" time="0.01">
+      <error message="fatal crash"/>
+      <skipped message="should not downgrade"/>
+    </testcase>
+    <testcase name="fail_then_skip" time="0.01">
+      <failure message="assertion failed"/>
+      <skipped message="should not downgrade"/>
+    </testcase>
+    <testcase name="omitted_assertions" time="0.01" />
+    <testcase name="explicit_zero_assertions" time="0.01" assertions="0" />
+  </testsuite>
+</testsuites>
+"#;
+        let jr = ingest_junit_xml(junit).unwrap();
+        assert_eq!(jr.cases[0].status, TestStatus::Error);
+        assert_eq!(jr.cases[1].status, TestStatus::Failed);
+        assert_eq!(jr.cases[2].assertions, None);
+        assert_eq!(jr.cases[3].assertions, Some(0));
+
+        // Omitted assertions (`None`) must NOT trigger AS-E031; explicit `Some(0)` MUST trigger AS-E031.
+        let omitted_only = evaluate_antigaming(
+            &jr.cases[2..3],
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            None,
+            None,
+            None,
+        );
+        assert!(!omitted_only
+            .findings
+            .iter()
+            .any(|f| f.code == ErrorCode::AsE031));
+
+        let explicit_zero = evaluate_antigaming(
+            &jr.cases[3..4],
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            None,
+            None,
+            None,
+        );
+        assert!(explicit_zero
+            .findings
+            .iter()
+            .any(|f| f.code == ErrorCode::AsE031));
     }
 }

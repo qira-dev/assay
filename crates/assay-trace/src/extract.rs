@@ -91,6 +91,16 @@ pub struct TraceMarker {
     pub symbol: Option<String>,
     /// Exact source span of the comment.
     pub span: SourceSpan,
+    /// True when the marker is bound to a non-detached code or test declaration.
+    #[serde(default = "default_true")]
+    pub attached: bool,
+    /// For `Verify` markers, true when the bound declaration contains at least one AST assertion/check.
+    #[serde(default = "default_true")]
+    pub has_assertion: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Import statement extracted from AST for architecture layer validation.
@@ -124,6 +134,25 @@ pub struct TraceOptions {
     pub verify_markers: Vec<String>,
     /// Skip likely minified bundles by default.
     pub skip_minified: bool,
+}
+
+impl TraceOptions {
+    /// Computes a deterministic SHA-256 fingerprint of these extraction options for cache keying.
+    pub fn options_hash(&self) -> String {
+        let mut impl_m = self.impl_markers.clone();
+        impl_m.sort();
+        impl_m.dedup();
+        let mut verify_m = self.verify_markers.clone();
+        verify_m.sort();
+        verify_m.dedup();
+        let payload = format!(
+            "impl={}\0verify={}\0skip_minified={}",
+            impl_m.join(","),
+            verify_m.join(","),
+            self.skip_minified
+        );
+        sha256_hex(payload.as_bytes())
+    }
 }
 
 impl Default for TraceOptions {
@@ -220,7 +249,11 @@ pub fn extract_from_source(
     let file_sha256 = sha256_hex(source.as_bytes());
     let grammar_version = language.grammar_version().to_owned();
 
-    if options.skip_minified && is_likely_minified(&source) {
+    let is_js_ts = matches!(
+        language,
+        LanguageKind::JavaScript | LanguageKind::TypeScript | LanguageKind::Tsx
+    );
+    if options.skip_minified && is_js_ts && is_likely_minified(&source) {
         return Ok(FileTraceResult {
             file: file.to_owned(),
             language,
@@ -253,6 +286,7 @@ pub fn extract_from_source(
     let mut markers = Vec::new();
     let mut imports = Vec::new();
     let mut public_symbols = Vec::new();
+    let mut declarations: Vec<DeclarationInfo> = Vec::new();
 
     // Iterative explicit stack walk to avoid deep-recursion stack overflow on adversarial ASTs.
     let mut stack = vec![root];
@@ -260,7 +294,10 @@ pub fn extract_from_source(
         let kind = node.kind();
 
         // 1. Comments ONLY (never string literals — `B05_Q098`).
-        if kind.contains("comment") {
+        // Skip nested comment nodes (e.g. tree-sitter-rust `doc_comment` inside `line_comment`)
+        // to avoid double-counting `///` doc comments.
+        if kind.contains("comment") && !node.parent().is_some_and(|p| p.kind().contains("comment"))
+        {
             if let Some(text) = safe_slice(&source, node.start_byte(), node.end_byte()) {
                 let span = node_to_span(file, node);
                 parse_markers_in_comment(text, &span, options, &mut markers);
@@ -277,11 +314,40 @@ pub fn extract_from_source(
             public_symbols.push(sym);
         }
 
+        // 4. All code/test declarations for non-detached binding and AST assertion checks.
+        if let Some(decl) = extract_declaration_info(language, node, &source) {
+            declarations.push(decl);
+        }
+
         // Push children in reverse order so traversal is pre-order left-to-right.
         let mut cursor = node.walk();
         let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
         for child in children.into_iter().rev() {
             stack.push(child);
+        }
+    }
+
+    // Bind markers to declarations (attached within 5 lines above or inside declaration span).
+    for marker in &mut markers {
+        let bound = declarations.iter().find(|d| {
+            let inside = marker.span.line >= d.start_line && marker.span.line <= d.end_line;
+            let above = marker.span.line <= d.start_line
+                && d.start_line.saturating_sub(marker.span.line) <= 5;
+            inside || above
+        });
+        if let Some(decl) = bound {
+            marker.attached = true;
+            if marker.symbol.is_none() {
+                marker.symbol = decl.name.clone();
+            }
+            if marker.kind == MarkerKind::Verify {
+                marker.has_assertion = decl.has_assertion;
+            }
+        } else {
+            marker.attached = false;
+            if marker.kind == MarkerKind::Verify {
+                marker.has_assertion = false;
+            }
         }
     }
 
@@ -357,9 +423,10 @@ pub fn trace_files_resilient(
         let normalized = normalize_text(&raw);
         let file_sha256 = sha256_hex(normalized.as_bytes());
         let grammar_ver = language.grammar_version();
+        let opts_hash = options.options_hash();
 
         if let Some(c) = cache {
-            if let Some(cached) = c.get(&file_sha256, grammar_ver) {
+            if let Some(cached) = c.get(&file_sha256, grammar_ver, &opts_hash) {
                 if cached.file == posix_path {
                     batch.results.push(cached);
                     continue;
@@ -369,7 +436,7 @@ pub fn trace_files_resilient(
 
         if let Ok(res) = extract_from_source(&posix_path, language, &raw, options) {
             if let Some(c) = cache {
-                let _ = c.put(&file_sha256, grammar_ver, &res);
+                let _ = c.put(&file_sha256, grammar_ver, &opts_hash, &res);
             }
             batch.results.push(res);
         }
@@ -394,9 +461,10 @@ pub fn trace_files(
         let normalized = normalize_text(&raw);
         let file_sha256 = sha256_hex(normalized.as_bytes());
         let grammar_ver = language.grammar_version();
+        let opts_hash = options.options_hash();
 
         if let Some(c) = cache {
-            if let Some(cached) = c.get(&file_sha256, grammar_ver) {
+            if let Some(cached) = c.get(&file_sha256, grammar_ver, &opts_hash) {
                 if cached.file == posix_path {
                     results.push(cached);
                     continue;
@@ -406,7 +474,7 @@ pub fn trace_files(
 
         let res = extract_from_source(&posix_path, language, &raw, options)?;
         if let Some(c) = cache {
-            let _ = c.put(&file_sha256, grammar_ver, &res);
+            let _ = c.put(&file_sha256, grammar_ver, &opts_hash, &res);
         }
         results.push(res);
     }
@@ -469,6 +537,8 @@ fn parse_markers_in_comment(
                     pinned_hash: hash_part,
                     symbol: None,
                     span: span.clone(),
+                    attached: false,
+                    has_assertion: true,
                 });
             }
         }
@@ -619,4 +689,226 @@ fn extract_public_symbol(
             })
         }
     }
+}
+
+struct DeclarationInfo {
+    name: Option<String>,
+    start_line: usize,
+    end_line: usize,
+    has_assertion: bool,
+}
+
+fn extract_declaration_info(
+    language: LanguageKind,
+    node: Node<'_>,
+    source: &str,
+) -> Option<DeclarationInfo> {
+    let kind = node.kind();
+    let is_decl = match language {
+        LanguageKind::Rust => matches!(
+            kind,
+            "function_item"
+                | "struct_item"
+                | "enum_item"
+                | "trait_item"
+                | "impl_item"
+                | "const_item"
+                | "static_item"
+                | "type_item"
+                | "mod_item"
+                | "macro_definition"
+        ),
+        LanguageKind::Python => matches!(kind, "function_definition" | "class_definition"),
+        LanguageKind::TypeScript | LanguageKind::Tsx | LanguageKind::JavaScript => {
+            if matches!(
+                kind,
+                "function_declaration"
+                    | "class_declaration"
+                    | "method_definition"
+                    | "interface_declaration"
+                    | "type_alias_declaration"
+                    | "lexical_declaration"
+                    | "variable_declaration"
+            ) {
+                true
+            } else if kind == "call_expression" {
+                // Recognize Jest/Vitest/Mocha `test(...)`, `it(...)`, `describe(...)` blocks.
+                node.child_by_field_name("function")
+                    .and_then(|f| safe_slice(source, f.start_byte(), f.end_byte()))
+                    .is_some_and(|callee| {
+                        matches!(
+                            callee.trim(),
+                            "test" | "it" | "describe" | "test.only" | "it.only"
+                        )
+                    })
+            } else {
+                false
+            }
+        }
+        LanguageKind::Go => matches!(
+            kind,
+            "function_declaration"
+                | "method_declaration"
+                | "type_declaration"
+                | "const_declaration"
+        ),
+        LanguageKind::C => matches!(
+            kind,
+            "function_definition" | "declaration" | "struct_specifier" | "type_definition"
+        ),
+    };
+    if !is_decl {
+        return None;
+    }
+
+    let name = node
+        .child_by_field_name("name")
+        .and_then(|n| safe_slice(source, n.start_byte(), n.end_byte()))
+        .map(str::to_owned);
+
+    let has_assertion = node_contains_assertion(language, node, source);
+
+    Some(DeclarationInfo {
+        name,
+        start_line: node.start_position().row + 1,
+        end_line: node.end_position().row + 1,
+        has_assertion,
+    })
+}
+
+fn node_contains_assertion(language: LanguageKind, root: Node<'_>, source: &str) -> bool {
+    // Check preceding sibling `#[should_panic]` attribute in Rust.
+    if language == LanguageKind::Rust {
+        let mut prev = root.prev_sibling();
+        while let Some(sib) = prev {
+            if sib.kind() == "attribute_item" {
+                if let Some(txt) = safe_slice(source, sib.start_byte(), sib.end_byte()) {
+                    if txt.contains("should_panic") {
+                        return true;
+                    }
+                }
+                prev = sib.prev_sibling();
+            } else if sib.kind().contains("comment") {
+                prev = sib.prev_sibling();
+            } else {
+                break;
+            }
+        }
+    }
+
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        let k = node.kind();
+        match language {
+            LanguageKind::Rust => {
+                if k == "macro_invocation" {
+                    if let Some(mac) = node.child_by_field_name("macro") {
+                        if let Some(txt) = safe_slice(source, mac.start_byte(), mac.end_byte()) {
+                            let lower = txt.trim().to_ascii_lowercase();
+                            if lower.contains("assert")
+                                || lower == "panic"
+                                || lower == "unreachable"
+                                || lower == "matches"
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                } else if k == "call_expression" {
+                    if let Some(func) = node.child_by_field_name("function") {
+                        if let Some(txt) = safe_slice(source, func.start_byte(), func.end_byte()) {
+                            let lower = txt.trim().to_ascii_lowercase();
+                            if lower.contains("assert")
+                                || lower.ends_with(".expect")
+                                || lower.ends_with(".unwrap")
+                                || lower.contains("check_")
+                                || lower.contains("verify_")
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            LanguageKind::Python => {
+                if k == "assert_statement" || k == "raise_statement" {
+                    return true;
+                }
+                if k == "call" {
+                    if let Some(func) = node.child_by_field_name("function") {
+                        if let Some(txt) = safe_slice(source, func.start_byte(), func.end_byte()) {
+                            let lower = txt.trim().to_ascii_lowercase();
+                            if lower.contains("assert")
+                                || lower.contains("raises")
+                                || lower.contains("fail")
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            LanguageKind::TypeScript | LanguageKind::Tsx | LanguageKind::JavaScript => {
+                if k == "throw_statement" {
+                    return true;
+                }
+                if k == "call_expression" {
+                    if let Some(func) = node.child_by_field_name("function") {
+                        if let Some(txt) = safe_slice(source, func.start_byte(), func.end_byte()) {
+                            let lower = txt.trim().to_ascii_lowercase();
+                            if lower.contains("expect")
+                                || lower.contains("assert")
+                                || lower.contains("should")
+                                || lower == "fail"
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            LanguageKind::Go => {
+                if k == "call_expression" {
+                    if let Some(func) = node.child_by_field_name("function") {
+                        if let Some(txt) = safe_slice(source, func.start_byte(), func.end_byte()) {
+                            let lower = txt.trim().to_ascii_lowercase();
+                            if lower == "panic"
+                                || lower.contains("error")
+                                || lower.contains("fatal")
+                                || lower.contains("fail")
+                                || lower.contains("assert")
+                                || lower.contains("require")
+                                || lower.contains("equal")
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            LanguageKind::C => {
+                if k == "call_expression" {
+                    if let Some(func) = node.child_by_field_name("function") {
+                        if let Some(txt) = safe_slice(source, func.start_byte(), func.end_byte()) {
+                            let lower = txt.trim().to_ascii_lowercase();
+                            if lower.contains("assert")
+                                || lower.contains("expect")
+                                || lower.contains("check")
+                                || lower == "abort"
+                                || lower == "exit"
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            stack.push(child);
+        }
+    }
+    false
 }

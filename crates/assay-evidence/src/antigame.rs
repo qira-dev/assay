@@ -62,7 +62,7 @@ pub fn evaluate_antigaming(
                     handoff_question: None,
                 });
             }
-            TestStatus::Passed if tc.assertions == 0 => {
+            TestStatus::Passed if tc.assertions == Some(0) => {
                 verdicts.push(Verdict::Inconclusive);
                 findings.push(Finding {
                     code: ErrorCode::AsE031,
