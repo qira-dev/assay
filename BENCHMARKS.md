@@ -1,41 +1,36 @@
 # `assay` Verification Scoreboard & Reproducible Benchmarks
 
-Every performance, memory, concurrency, security, and protocol claim for **`assay v1.6.0`** is backed by an automated, zero-dependency verification harness (**[`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py)**) and its raw machine-readable output (**[`benchmarks/results-v1.6.0.json`](benchmarks/results-v1.6.0.json)**).
+Every performance, memory, concurrency, security, and protocol claim for **`assay v1.8.0`** is backed by an automated, pure-Rust verification harness (**[`crates/assay-cli/examples/run_benchmarks.rs`](crates/assay-cli/examples/run_benchmarks.rs)**) and its raw machine-readable output (**[`benchmarks/results-v1.8.0.json`](benchmarks/results-v1.8.0.json)**).
 
 No manual screenshots, no cherry-picked runs, and no subjective ratings—only hard pass/fail gates you can re-run locally in under 10 seconds.
 
 ---
 
-## Executive Scoreboard (`v1.6.0`)
+## Executive Scoreboard (`v1.8.0`)
 
-| Dimension | Hard Gate / SLO | Measured Result (`v1.6.0`) | Verdict |
+| Dimension | Hard Gate / SLO | Measured Result (`v1.8.0`) | Verdict |
 | :--- | :--- | :--- | :---: |
-| **1. Binary Hygiene & Zero-Network** | `<= 15 MiB` · `0` HTTP/TLS libs · `4/4` DO-330 `self-test` | **`8.71 MiB`** (`9,130,408 B`) · `0` network libs · `self-test` `0.0060 s` (`4/4` PASS) | **PASS** |
-| **2. Mega-Scale Lock & Check** | 2,000 reqs (TOML + MD বাংলা + YAML) · 1,001 files · 194,167 LOC | `lock` **`0.0951 s`** (`14.78 MiB`) · Cold **`4.1186 s`** · Warm **`0.3803 s`** (**`10.83×`**) · RSS **`16.64 MiB`** | **PASS** |
-| **3. AST Comment-Only Accuracy** | `4,000` real markers · `0` false positives across `40,000` string decoys | **`4,000 / 4,000`** extracted · **`0`** decoy hits · `524 KB` `bundle.min.js` skipped · `0.3229 s` | **PASS** |
+| **1. Binary Hygiene & Zero-Network** | `<= 15 MiB` · `0` HTTP/TLS libs · `4/4` DO-330 `self-test` | **`8.86 MiB`** (`9,293,160 B`) · `0` network libs · `self-test` `0.0106 s` (`4/4` PASS) | **PASS** |
+| **2. Mega-Scale Lock & Check** | 2,000 reqs (TOML + MD বাংলা + YAML) · 1,001 files · 198,167 LOC | `lock` **`0.0765 s`** · Cold **`4.4057 s`** · Warm **`0.4151 s`** (**`10.61×`**) | **PASS** |
+| **3. AST Comment-Only Accuracy** | `4,000` real markers · `0` false positives across `40,000` string decoys | **`4,000 / 4,000`** extracted · **`0`** decoy hits · `524 KB` `bundle.min.js` skipped · `0.3352 s` | **PASS** |
 | **4. Read-Only Cache Mount** | `chmod a-w .assay/cache` must still pass `check --strict` | **`exit 0`** (graceful read-only cache fallback) | **PASS** |
 | **5. 8× Concurrent `assay lock`** | 8 simultaneous writers · `0` corruption · identical Merkle root | **8× `exit 0`** · **`0`** corruption · Merkle root **100% intact** | **PASS** |
 | **6. Security & Tamper Guards** | Block `AS-E040` symlink escape, `AS-E002` dup ID, `AS-E042` shell gate, 1-byte bundle tamper | Symlink `exit 1` (`AS-E040`, sibling still traced) · Dup `exit 3` · Gate `exit 4` · Tamper `exit 1` | **PASS** |
 | **7. Hostile Renderers (4 Formats)** | 300+ hostile findings (XSS, pipes, emojis, AWS/GH/JWT tokens) · `0` leaks | JSON, SARIF 2.1.0, HTML (strict CSP, `0` `<script>`), Markdown — all `exit 1`, `stderr = 0 B`, **`0` leaks** | **PASS** |
-| **8. Live Read-Only MCP (`stdio`)** | 194,167 LOC · `token_budget = 500` · `allow_mutate = false` | `status` **`33.2 ms`** · `get_contract` **`34.4 ms`** (`477` tok) · `trace` **`285–289 ms/page`** (`490` tok) · `check` **`360.2 ms`** | **PASS** |
-| **9. Automated Test & CI/CD Gates** | Workspace unit/integration tests + 3-OS CI + 5-target Release | **`75/75`** workspace tests · **`5/5`** CI · **`7/7`** Release green | **PASS** |
+| **8. Live Read-Only MCP (`stdio`)** | 198,167 LOC · `token_budget = 500` · `allow_mutate = false` (strict zero-write) | `status` **`31.18 ms`** · `get_contract` **`33.43 ms`** (`477` tok) · `trace` (`490` tok) · `check` **`PASS`** | **PASS** |
+| **9. Automated Test & CI/CD Gates** | Workspace unit/integration tests + 3-OS CI + MSRV `1.90` + 5-target Release | **`90/90`** workspace tests · **`6/6`** CI · **`7/7`** Release green | **PASS** |
 
-**Overall Reproducible Harness Score:** **`6/6` Suites Passed** (`total_wall_sec = 8.06 s`).
+**Overall Reproducible Harness Score:** **`6/6` Suites Passed** (`total_wall_sec = 20.14 s`, Pure-Rust runner, 0% Python).
 
 ---
 
 ## Verify It Yourself (One Command)
 
-Requires only Python 3.9+ (standard library only, zero `pip` installs) and an installed `assay` binary:
+Zero Python required — runs directly via Cargo with workspace lints:
 
 ```bash
-python3 benchmarks/run_benchmarks.py --out benchmarks/results.json
-```
-
-To target a specific binary path:
-
-```bash
-python3 benchmarks/run_benchmarks.py --assay ./target/release/assay --out benchmarks/results.json
+cargo build --release --locked -p assay-cli --bin assay
+cargo run --release --locked -p assay-cli --example run_benchmarks -- --assay ./target/release/assay --out benchmarks/results-v1.8.0.json
 ```
 
 The harness builds all synthetic workloads inside an isolated temporary directory, runs every assertion, cleans up automatically, and exits `0` only if all 6 suites pass.
@@ -44,19 +39,19 @@ The harness builds all synthetic workloads inside an isolated temporary director
 
 ## Reference Run Environment & Provenance
 
-Recorded directly in [`benchmarks/results-v1.6.0.json`](benchmarks/results-v1.6.0.json):
+Recorded directly in [`benchmarks/results-v1.8.0.json`](benchmarks/results-v1.8.0.json):
 
 | Field | Value |
 | :--- | :--- |
-| **Binary Version** | `assay 1.6.0` |
-| **Binary Size** | `9,130,408 bytes` (`8.71 MiB`) |
-| **Binary SHA-256** | `4ebe687e6891fa9f20b2e73545c144cd7ca2e6fa85570b07e2ecf894ca3706fb` |
+| **Binary Version** | `assay 1.8.0` |
+| **Binary Size** | `9,293,160 bytes` (`8.86 MiB`) |
+| **Binary SHA-256** | `b0931ffcff118f8505f9f70e3d22931a536bcf6335ee81b2433f7e6664b33ad7` |
 | **Dynamic Linkage (`ldd`)** | `linux-vdso.so.1`, `libgcc_s.so.1`, `libc.so.6`, `/lib64/ld-linux-x86-64.so.2` (`0` SSL/TLS/HTTP libraries) |
 | **CPU** | Intel(R) Core(TM) i5-6500 CPU @ 3.20GHz (4 cores) |
 | **Memory** | `15.03 GiB` RAM |
-| **OS / Kernel** | Linux `7.0.0-56-generic` (`x86_64`) |
-| **Timestamp (UTC)** | `2026-12-31T21:49:23Z` |
-| **Total Harness Runtime** | `8.06 s` |
+| **OS / Kernel** | Linux (`x86_64`) |
+| **Date (UTC)** | `2027-01-01` |
+| **Total Harness Runtime** | `20.14 s` (Pure-Rust runner) |
 
 ---
 

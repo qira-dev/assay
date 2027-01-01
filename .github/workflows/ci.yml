@@ -23,6 +23,17 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  msrv:
+    name: MSRV (1.90.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv-1.90.0
+      - run: cargo check --workspace --locked
+
   linux-x86_64:
     name: Linux x86_64
     runs-on: ubuntu-latest
@@ -33,20 +44,20 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
       - name: CLI version & self-test
         run: |
-          cargo run -p assay-cli -- --version
-          cargo run -p assay-cli -- self-test
+          cargo run -p assay-cli --locked -- --version
+          cargo run -p assay-cli --locked -- self-test
       - name: Deny check
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories licenses bans sources
       - name: Zero outbound network crates & subprocess boundary check
         run: |
-          if cargo tree | grep -E "reqwest|hyper|rustls|native-tls|ureq|isahc|curl|openssl|attohttpc|tungstenite"; then
+          if cargo tree --locked | grep -E "reqwest|hyper|rustls|native-tls|ureq|isahc|curl|openssl|attohttpc|tungstenite"; then
             echo "ERROR: Forbidden network crate detected in core workspace"
             exit 1
           fi
@@ -68,10 +79,10 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-      - run: cargo run -p assay-cli -- --version
-      - run: cargo run -p assay-cli -- self-test
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo run -p assay-cli --locked -- --version
+      - run: cargo run -p assay-cli --locked -- self-test
 
   macos-arm64:
     name: macOS arm64
@@ -83,8 +94,8 @@ jobs:
           targets: aarch64-apple-darwin
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets --target aarch64-apple-darwin -- -D warnings
-      - run: cargo build --workspace --target aarch64-apple-darwin
+      - run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
+      - run: cargo build --workspace --locked --target aarch64-apple-darwin
 
   macos-x86_64:
     name: macOS x86_64
@@ -95,7 +106,7 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-      - run: cargo run -p assay-cli -- --version
-      - run: cargo run -p assay-cli -- self-test
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo run -p assay-cli --locked -- --version
+      - run: cargo run -p assay-cli --locked -- self-test

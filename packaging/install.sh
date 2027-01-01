@@ -3,7 +3,7 @@
 set -eu
 
 REPO="qira-dev/assay"
-VERSION="${ASSAY_VERSION:-v1.6.0}"
+VERSION="${ASSAY_VERSION:-v1.8.0}"
 INSTALL_DIR="${ASSAY_INSTALL_DIR:-$HOME/.local/bin}"
 BASE_URL="${ASSAY_BASE_URL:-https://github.com/$REPO/releases/download/$VERSION}"
 
@@ -52,9 +52,9 @@ fetch() {
       ;;
     *)
       if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$src" -o "$dst"
+        curl --proto '=https' --tlsv1.2 -fsSL "$src" -o "$dst"
       elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$dst" "$src"
+        wget --https-only --secure-protocol=TLSv1_2 -qO "$dst" "$src"
       else
         echo "error: neither curl nor wget found" >&2
         exit 1

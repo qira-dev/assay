@@ -2,6 +2,19 @@
 
 All notable changes to `assay` are documented in this file.
 
+## [1.8.0] - 2027-01-01
+
+### Added
+- **100% Pure-Rust Agent Hooks (`assay hook pretooluse`, `assay hook stop`)**: Replaced Python hook scripts with native zero-dependency Rust subcommands featuring canonical/symlink-defeating path protection, `NotebookEdit`/`MultiEdit` coverage, quote-aware Bash bypass blocking (`--allow-relax`, `git commit -n`/`--no-verify`, `dd of=`, shell redirections), and an in-process fail-closed Stop gate.
+- **Pure-Rust 6-Suite Benchmark Harness (`crates/assay-cli/examples/run_benchmarks.rs`)**: Retired `benchmarks/run_benchmarks.py` and verified `benchmarks/results-v1.8.0.json` (`6/6 PASS`, `0% Python` in repository).
+- **MSRV Enforcement & Supply-Chain Hardening**: Enforced `rust-version = "1.90"` and `--locked` across CI, full `LICENSE-APACHE` text, fail-closed `templates/pre-commit.sh`, TLS 1.2+ enforcement in `packaging/install.sh`, sanitized `release.yml` tags, CycloneDX 1.5 SPDX `expression` support, and real `PKGBUILD` SHA-256 injection on tagged releases.
+
+### Fixed
+- **Core Foundation (`assay-core`)**: Canonical `AS-E0xx` JSON error-code serialization with legacy PascalCase deserialize compatibility, strict `deny_unknown_fields` + upper-bound validation in `assay.toml`, symlink-safe `RepoPathGuard` with `.env*` deny, and expanded secret redaction (JSON, env, URL, JWT, PEM).
+- **Spec & Lock (`assay-spec`, `assay-lock`)**: CommonMark fence-length matching, unclosed fence `AS-E004` Blocker, Unicode/Bengali `slugify`, unknown enum rejection, `Blocker` preservation behind `MAX_ERRORS`, OS-level `File::try_lock`/`unlock`, `config_hash` + `lifecycle` + `gate_ids` relaxation diffs, and waiver scope/unwaivable-code hardening.
+- **Trace, Evidence & Gate (`assay-trace`, `assay-evidence`, `assay-gate`)**: Eliminated Rust `///` doc-comment double-counting, scoped minified-bundle skip to JS/TS, required bound declaration + assertion on `verify` markers (`AS-E031`), composite `TraceCache` key with `sync_all`, JUnit worst-status precedence (`Error > Failed > Skipped > Passed`), offline bundle unlisted/duplicate/128 MiB cap checks, and hardened `runner.rs` drain threads + trampoline/inline-eval blocklist.
+- **Report, MCP & CLI Seams (`assay-report`, `assay-mcp`, `assay-cli`)**: Pure-Rust `today_utc_date()` (removed hardcoded date), RFC 3986 percent-encoded SARIF URIs + `source_lines` UTF-16 columns, 4 MiB bounded MCP stdio reader, strict read-only MCP (zero `.assay` writes), `assay lock --allow-relax --reason` + waiver preservation, and full `assay check` relaxation/waiver/config/`ProofSplit` wiring.
+
 ## [1.6.0] - 2027-01-01
 
 ### Added

@@ -1,0 +1,142 @@
+{
+  "all_passed": true,
+  "generated_at_utc": "2027-01-01",
+  "schema_version": 1,
+  "score": "6/6",
+  "suites": [
+    {
+      "audit_artifact_exit": 0,
+      "binary_bytes": 9293160,
+      "binary_mib": 8.86,
+      "ldd_libs": [
+        "linux-vdso.so.1",
+        "libgcc_s.so.1",
+        "libc.so.6",
+        "/lib64/ld-linux-x86-64.so.2"
+      ],
+      "name": "Binary Hygiene, Zero-Network & DO-330 Self-Test",
+      "network_libs_found": [],
+      "passed": true,
+      "self_test_exit": 0,
+      "self_test_summary": "assay self-test: PASS (4/4 DO-330 checks, 0 false greens, 33 error codes)",
+      "self_test_wall_sec": 0.0106,
+      "sha256": "b0931ffcff118f8505f9f70e3d22931a536bcf6335ee81b2433f7e6664b33ad7",
+      "version": "assay 1.8.0"
+    },
+    {
+      "cache_speedup_x": 10.61,
+      "cold_check_wall_sec": 4.4057,
+      "fake_decoy_hits": 0,
+      "lock_wall_sec": 0.0765,
+      "markers_extracted": 4000,
+      "merkle_root": "249017a0130f0f7f1b66f0202bbb7acfe006e284111bd07f965cf570d50dcab9",
+      "minified_bundle_skipped": true,
+      "name": "Mega-Scale Polyglot Spec, Lock, Check & AST Trace",
+      "passed": true,
+      "readonly_cache_exit": 0,
+      "trace_wall_sec": 0.3352,
+      "warm_check_median_sec": 0.4151,
+      "workload": {
+        "decoy_string_literals": 40000,
+        "languages": 6,
+        "minified_js_bytes": 524320,
+        "requirements": 2000,
+        "source_files": 1001,
+        "total_loc": 198167
+      }
+    },
+    {
+      "contention_exit5_count": 0,
+      "exit_codes": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "merkle_intact": true,
+      "name": "8x Concurrent `assay lock` Crash-Safety",
+      "passed": true,
+      "succeeded_count": 8,
+      "writers": 8
+    },
+    {
+      "bundle_verify_clean_exit": 0,
+      "bundle_verify_tampered_exit": 1,
+      "duplicate_id_lock_exit": 3,
+      "gate_no_allow_exec_exit": 4,
+      "gate_shell_wrapper_exit": 4,
+      "name": "Security Guards (AS-E040, AS-E002, AS-E042, Bundle Tamper)",
+      "passed": true,
+      "symlink_escape_exit": 1,
+      "symlink_escape_has_AS_E040": true,
+      "symlink_sibling_still_traced": true
+    },
+    {
+      "formats": {
+        "html": {
+          "bytes": 76951,
+          "exit": 1,
+          "output_flag_stdout_bytes": 0,
+          "passed": true,
+          "secret_leaks": false,
+          "stderr_bytes": 0
+        },
+        "json": {
+          "bytes": 139197,
+          "exit": 1,
+          "output_flag_stdout_bytes": 0,
+          "passed": true,
+          "secret_leaks": false,
+          "stderr_bytes": 0
+        },
+        "markdown": {
+          "bytes": 51419,
+          "exit": 1,
+          "output_flag_stdout_bytes": 0,
+          "passed": true,
+          "secret_leaks": false,
+          "stderr_bytes": 0
+        },
+        "sarif": {
+          "bytes": 92554,
+          "exit": 1,
+          "output_flag_stdout_bytes": 0,
+          "passed": true,
+          "secret_leaks": false,
+          "stderr_bytes": 0
+        }
+      },
+      "name": "Hostile Renderer Stress (XSS, Pipes, Emojis & Secret Redaction)",
+      "passed": true
+    },
+    {
+      "allow_mutate": false,
+      "check_ms": 4296.76,
+      "check_verdict": "PASS",
+      "get_contract_est_tokens": 477,
+      "get_contract_ms": 33.43,
+      "init_ms": 9.76,
+      "name": "Live Read-Only MCP Protocol (Token-Budgeted & Cached)",
+      "passed": true,
+      "status_ms": 31.18,
+      "trace_page0_bytes": 2066,
+      "trace_page0_est_tokens": 490,
+      "trace_page0_ms": 4202.56,
+      "trace_page1_est_tokens": 490,
+      "trace_page1_ms": 4202.31
+    }
+  ],
+  "system": {
+    "arch": "x86_64",
+    "cpu_cores": 4,
+    "cpu_model": "Intel(R) Core(TM) i5-6500 CPU @ 3.20GHz",
+    "memory_gib": 15.03,
+    "os": "linux",
+    "runner": "pure-rust (assay-bench)"
+  },
+  "total_wall_sec": 20.14
+}

@@ -9,7 +9,7 @@ repository.workspace = true
 description = "Structured test ingest, anti-gaming, holdout anti-leak, independence, and statistical budgets for assay."
 
 [dependencies]
-assay-core = { version = "1.6.0", path = "../assay-core" }
+assay-core = { version = "1.8.0", path = "../assay-core" }
 quick-xml = "0.43"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

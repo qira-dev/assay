@@ -101,7 +101,7 @@ sequenceDiagram
     participant SPEC as spec.lock.json & Tracked Sources
 
     AGENT->>MCP: initialize (protocolVersion 2024-11-05)
-    MCP-->>AGENT: serverInfo { name: "assay", version: "1.6.0" }
+    MCP-->>AGENT: serverInfo { name: "assay", version: "1.8.0" }
 
     AGENT->>MCP: tools/call assay_get_contract(cursor=0, token_budget=500)
     MCP->>SPEC: Load active specs (FORBID & WONT_HAVE first, zero holdout)
@@ -219,9 +219,9 @@ Full 33-code catalog (`AS-E001`–`AS-E044`): **[docs/error-codes.md](docs/error
 `assay` ships a complete, council-audited agent plugin bundle at the repository root:
 
 - **Skill (`skills/assay/SKILL.md`):** 39-line high-precision protocol with exact tool order, anti-lie/anti-tamper invariants, and exit-code action table.
-- **Hooks (`hooks/hooks.json`):**
-  - `PreToolUse` (`hooks/pretooluse_guard.py`) — hard-blocks direct edits to `spec.lock.json`/`.specignore`, unauthorized `--allow-relax`, and `git commit --no-verify` (no-op outside `assay.toml` repos).
-  - `Stop` (`hooks/stop_check.py`) — fail-closed `assay check --strict` gate before the agent can claim completion, with `stop_hook_active` infinite-loop guard (no-op outside `assay.toml` repos).
+- **Hooks (`hooks/hooks.json` — 100% Pure-Rust):**
+  - `PreToolUse` (`assay hook pretooluse`) — hard-blocks direct/symlink edits to `spec.lock.json`/`.specignore` (`Edit`/`Write`/`MultiEdit`/`NotebookEdit`), unauthorized `--allow-relax`, `git commit -n`/`--no-verify`, and shell redirections/`dd of=` (no-op outside `assay.toml` repos).
+  - `Stop` (`assay hook stop`) — fail-closed in-process `assay check --strict` gate before the agent can claim completion, with `stop_hook_active` infinite-loop guard (no-op outside `assay.toml` repos).
 - **4 Namespaced Commands (`commands/`):** `/assay:contract`, `/assay:check`, `/assay:trace`, and `/assay:diff`.
 - **Manifests:** `.claude-plugin/plugin.json` and `.mcp.json` (load directly with `claude --plugin-dir /path/to/assay`).
 
@@ -229,20 +229,20 @@ Full 33-code catalog (`AS-E001`–`AS-E044`): **[docs/error-codes.md](docs/error
 
 ## Verified Scoreboard & Reproducible Benchmarks
 
-All claims below are verified by our zero-dependency reproducible harness (**[`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py)**) against the installed `v1.6.0` binary on Linux `x86_64` (Intel Core i5-6500, 4 cores, 15 GiB RAM). Full methodology, hardware provenance, and raw JSON output live in **[`BENCHMARKS.md`](BENCHMARKS.md)** and **[`benchmarks/results-v1.6.0.json`](benchmarks/results-v1.6.0.json)** — re-run locally in ~8 seconds with `python3 benchmarks/run_benchmarks.py`.
+All claims below are verified by our Pure-Rust reproducible harness (**[`crates/assay-cli/examples/run_benchmarks.rs`](crates/assay-cli/examples/run_benchmarks.rs)**) against the `v1.8.0` release binary on Linux `x86_64` (Intel Core i5-6500, 4 cores, 15 GiB RAM). Full methodology, hardware provenance, and raw JSON output live in **[`BENCHMARKS.md`](BENCHMARKS.md)** and **[`benchmarks/results-v1.8.0.json`](benchmarks/results-v1.8.0.json)** — re-run locally with `cargo run --release --locked -p assay-cli --example run_benchmarks -- --assay ./target/release/assay`.
 
-| Suite / Verification Gate | Scale / Workload | Measured Result (`v1.6.0`) | Peak RSS | Verdict |
-| :--- | :--- | :--- | :---: | :---: |
-| **1. Binary & Zero-Network** | Linux `x86_64` · `audit-artifact` + DO-330 `self-test` | **`8.71 MiB`** (`0` HTTP/TLS libs) · `self-test` **`0.0060 s`** (`4/4`) | — | **PASS** |
-| **2. Mega-Scale `assay lock`** | 2,000 reqs (TOML + বাংলা MD + YAML) | **`0.0951 s`** · byte-identical RFC-8785 Merkle lock | **`14.78 MiB`** | **PASS** |
-| **3. Mega-Scale `assay check --strict`** | 1,001 files · **194,167 LOC** · 524 KB min.js | Cold **`4.1186 s`** · Warm **`0.3803 s`** (**`10.83×`**) · RO cache `exit 0` | **`16.64 MiB`** | **PASS** |
-| **4. Mega-Scale AST `assay trace`** | 6 langs · 4,000 markers · **40,000 decoys** | **`0.3229 s`** · `4,000` real · **`0`** string-literal hits | **`18.68 MiB`** | **PASS** |
-| **5. 8× Concurrent `assay lock`** | 8 simultaneous writers on 2,000 reqs | 8× `exit 0` · **`0`** corruption · Merkle intact | — | **PASS** |
-| **6. Security & Tamper Guards** | Symlink escape · Dup ID · Shell gate · 1B bundle tamper | `AS-E040` `exit 1` (sibling traced) · `AS-E002` `exit 3` · `AS-E042` `exit 4` · Tamper `exit 1` | — | **PASS** |
-| **7. Hostile Renderers (4 Formats)** | 300+ XSS/pipe/emoji/secret findings | JSON, SARIF 2.1.0, CSP HTML, Markdown · `stderr = 0 B` · **`0` leaks** | — | **PASS** |
-| **8. Live Read-Only MCP (`stdio`)** | 194,167 LOC · `token_budget = 500` | `trace` **`285–289 ms/page`** (`490` tok) · `check` **`360.2 ms`** (`PASS`) | — | **PASS** |
+| Suite / Verification Gate | Scale / Workload | Measured Result (`v1.8.0`) | Verdict |
+| :--- | :--- | :--- | :---: |
+| **1. Binary & Zero-Network** | Linux `x86_64` · `audit-artifact` + DO-330 `self-test` | **`8.86 MiB`** (`0` HTTP/TLS libs) · `self-test` **`0.0106 s`** (`4/4`) | **PASS** |
+| **2. Mega-Scale `assay lock`** | 2,000 reqs (TOML + বাংলা MD + YAML) | **`0.0765 s`** · byte-identical RFC-8785 Merkle lock | **PASS** |
+| **3. Mega-Scale `assay check --strict`** | 1,001 files · **198,167 LOC** · 524 KB min.js | Cold **`4.4057 s`** · Warm **`0.4151 s`** (**`10.61×`**) · RO cache `exit 0` | **PASS** |
+| **4. Mega-Scale AST `assay trace`** | 6 langs · 4,000 markers · **40,000 decoys** | **`0.3352 s`** · `4,000` real · **`0`** string-literal hits | **PASS** |
+| **5. 8× Concurrent `assay lock`** | 8 simultaneous writers on 2,000 reqs | 8× `exit 0` · **`0`** corruption · Merkle intact | **PASS** |
+| **6. Security & Tamper Guards** | Symlink escape · Dup ID · Shell gate · 1B bundle tamper | `AS-E040` `exit 1` (sibling traced) · `AS-E002` `exit 3` · `AS-E042` `exit 4` · Tamper `exit 1` | **PASS** |
+| **7. Hostile Renderers (4 Formats)** | 300+ XSS/pipe/emoji/secret findings | JSON, SARIF 2.1.0, CSP HTML, Markdown · `stderr = 0 B` · **`0` leaks** | **PASS** |
+| **8. Live Read-Only MCP (`stdio`)** | 198,167 LOC · `token_budget = 500` · strict zero-write | `status` **`31.2 ms`** · `get_contract` **`33.4 ms`** (`477` tok) · `check` **`PASS`** | **PASS** |
 
-**Reproducible Harness Score:** **`6/6` Suites Passed** (`8.06 s` total) · **`75/75`** workspace tests · **`5/5`** CI · **`7/7`** Release green. See **[`BENCHMARKS.md`](BENCHMARKS.md)** for full details.
+**Reproducible Harness Score:** **`6/6` Suites Passed** (`20.14 s` total, 0% Python) · **`90/90`** workspace tests · **`6/6`** CI · **`7/7`** Release green. See **[`BENCHMARKS.md`](BENCHMARKS.md)** for full details.
 
 ---
 
@@ -253,14 +253,14 @@ For `.deb`, `.rpm`, Arch `PKGBUILD`, Windows `.zip`, air-gapped audits, and AI h
 ### 1. One-Command Install (Linux & macOS — `SHA256SUMS` Verified)
 
 ```bash
-curl -fsSL https://github.com/qira-dev/assay/releases/download/v1.6.0/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/qira-dev/assay/releases/download/v1.8.0/install.sh | sh
 ```
 
 ### 2. Multi-Arch Read-Only Container (GHCR)
 
 ```bash
 docker run --rm --read-only -v "$PWD:/workspace:ro" \
-  ghcr.io/qira-dev/assay:v1.6.0 check --strict
+  ghcr.io/qira-dev/assay:v1.8.0 check --strict
 ```
 
 ### 3. First 60 Seconds in Any Repository
@@ -337,9 +337,8 @@ assay/
 ├── INSTALL.md                         # Full multi-platform installation, Docker & MCP host setup
 ├── BENCHMARKS.md                      # Reproducible 6-suite verification scoreboard & SLO evidence
 ├── benchmarks/
-│   ├── run_benchmarks.py              # Zero-dependency reproducible verification & benchmark harness
-│   └── results-v1.6.0.json            # Raw machine-readable benchmark output (v1.6.0)
-├── CHANGELOG.md                       # Release history (v1.0.0 -> v1.2.0 -> v1.4.0 -> v1.6.0)
+│   └── results-v1.8.0.json            # Raw machine-readable benchmark output (v1.8.0, Pure-Rust harness)
+├── CHANGELOG.md                       # Release history (v1.0.0 -> v1.2.0 -> v1.4.0 -> v1.6.0 -> v1.8.0)
 ├── CONTRIBUTING.md / SECURITY.md      # Contribution invariants & security disclosure policy
 ├── assets/                            # Adaptive dark/light SVG wordmarks
 ├── docs/
@@ -351,7 +350,7 @@ assay/
 │   ├── install.sh                     # SHA256SUMS-verified Linux/macOS installer
 │   └── PKGBUILD                       # Arch Linux / AUR package manifest
 ├── .github/workflows/
-│   ├── ci.yml                         # 5-job 3-OS CI (fmt, Clippy, tests across Linux/macOS/Windows)
+│   ├── ci.yml                         # 6-job 3-OS CI (fmt, MSRV 1.90, Clippy, tests across Linux/macOS/Windows)
 │   └── release.yml                    # 7-job Release (5 targets + .deb/.rpm + SBOM + GHCR OCI)
 └── crates/
     ├── assay-core/                    # Verdict lattice, 33 ErrorCodes, RepoPathGuard, NFC/LF, Redactor

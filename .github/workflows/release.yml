@@ -45,6 +45,19 @@ jobs:
             bin_name: assay.exe
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve sanitized release tag
+        id: rel
+        shell: bash
+        run: |
+          RAW="${GITHUB_REF_NAME:-}"
+          if [[ "$RAW" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            TAG="$RAW"
+          else
+            TAG="v1.8.0"
+          fi
+          VER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "ver=${VER}" >> "$GITHUB_OUTPUT"
       - name: Install cross-compiler for Linux arm64
         if: matrix.cross_arm64 == true
         run: |
@@ -60,7 +73,7 @@ jobs:
         env:
           CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: cargo build --release --locked --target ${{ matrix.target }} -p assay-cli
+        run: cargo build --release --locked --target ${{ matrix.target }} -p assay-cli --bin assay
       - name: Audit x86_64 Linux binary <= 15 MiB
         if: matrix.pkg_linux == true
         run: |
@@ -71,7 +84,7 @@ jobs:
         if: matrix.archive_ext == 'tar.gz'
         shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME:-v1.6.0}"
+          TAG="${{ steps.rel.outputs.tag }}"
           mkdir -p dist_stage release_assets
           cp "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" dist_stage/
           cp LICENSE-MIT LICENSE-APACHE README.md CHANGELOG.md dist_stage/
@@ -88,7 +101,7 @@ jobs:
         if: matrix.archive_ext == 'zip'
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "v1.6.0" }
+          $tag = "${{ steps.rel.outputs.tag }}"
           New-Item -ItemType Directory -Force -Path dist_stage, release_assets | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" dist_stage/
           Copy-Item LICENSE-MIT, LICENSE-APACHE, README.md, CHANGELOG.md dist_stage/
@@ -97,8 +110,7 @@ jobs:
         if: matrix.pkg_linux == true
         shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME:-v1.6.0}"
-          VER="${TAG#v}"
+          VER="${{ steps.rel.outputs.ver }}"
           # Build .deb
           mkdir -p deb_pkg/DEBIAN deb_pkg/usr/bin deb_pkg/usr/share/doc/assay
           cp "target/${{ matrix.target }}/release/assay" deb_pkg/usr/bin/assay
@@ -160,17 +172,40 @@ jobs:
           find downloaded_assets -maxdepth 1 -type f -exec cp {} final_release/ \;
           cp packaging/install.sh final_release/install.sh
           cp packaging/PKGBUILD final_release/PKGBUILD
+
+          RAW="${GITHUB_REF_NAME:-}"
+          if [[ "$RAW" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            TAG="$RAW"
+          else
+            TAG="v1.8.0"
+          fi
+          VER="${TAG#v}"
+          sed -i "s/^pkgver=.*/pkgver=${VER}/" final_release/PKGBUILD
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            TAR_SHA=$(curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/qira-dev/assay/archive/refs/tags/${TAG}.tar.gz" | sha256sum | awk '{print $1}')
+            if [ -n "$TAR_SHA" ]; then
+              sed -i "s/^sha256sums=.*/sha256sums=('${TAR_SHA}')/" final_release/PKGBUILD
+            fi
+          fi
+
           # Generate deterministic CycloneDX 1.5 JSON SBOM from Cargo.lock via cargo metadata
-          python3 - << 'EOF'
+          VER="${VER}" python3 - << 'EOF'
           import json, subprocess, os
           meta = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"], text=True))
           components = []
           for pkg in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
+              lic = (pkg.get("license") or "").strip()
+              if not lic:
+                  licenses = []
+              elif any(op in lic for op in (" OR ", " AND ", " WITH ", "(", ")")):
+                  licenses = [{"expression": lic}]
+              else:
+                  licenses = [{"license": {"id": lic}}]
               components.append({
                   "type": "library",
                   "name": pkg["name"],
                   "version": pkg["version"],
-                  "licenses": [{"license": {"id": pkg.get("license") or "UNKNOWN"}}],
+                  "licenses": licenses,
               })
           sbom = {
               "bomFormat": "CycloneDX",
@@ -180,7 +215,7 @@ jobs:
                   "component": {
                       "type": "application",
                       "name": "assay",
-                      "version": os.environ.get("GITHUB_REF_NAME", "v1.6.0").lstrip("v"),
+                      "version": os.environ["VER"],
                   }
               },
               "components": components,
